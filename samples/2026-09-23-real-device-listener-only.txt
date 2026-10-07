@@ -1,0 +1,17 @@
+=== AutoLedger 通知调试日志 ===
+导出时间：2026-09-23 17:25:51
+共 1 条
+
+--- [1] 2026-09-23 17:04:18 ---
+packageName: com.autoledger.system
+notificationId: 0
+notificationKey:&#x20;
+title: 通知监听服务已连接
+text: （空）
+subText: （空）
+bigText: （空）
+template: （空）
+textLines: （空）
+matchedKeywords: （无）
+
+附注（非通知内容）：用户报告 OPPO Reno 10，Android 版本未知，普通微信，自动记账/微信监听/调试均开启，付款时通知栏有系统支付通知；转账与扫码均未新增账单。此样本只含连接事件，不是支付格式样本。notificationKey 的 HTML 空格转义保留用户粘贴形式。

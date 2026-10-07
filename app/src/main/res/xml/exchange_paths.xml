@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="bill_images" path="bill_images/" />
+    <!-- 调试日志导出的分享副本：SAF 写进用户选的位置，FileProvider 只认这个缓存目录。 -->
+    <cache-path name="debug_logs" path="debug_logs/" />
+</paths>

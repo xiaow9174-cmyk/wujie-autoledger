@@ -1,0 +1,35 @@
+AutoLedger 支付宝噪声样本（报价 / 汇总 / 推广）
+================================================
+
+来源：com.eg.android.AlipayGphone（支付宝）
+采集方式：**项目用户在需求中给出的原文**（与 2026-09-28 那两条噪声样本同一批问题）。
+设备型号 / Android 版本 / 支付宝版本：未知（未随文本提供）
+标题、bigText、textLines 等其余字段：未知，**不得编造**
+
+=== 原文（逐字）===
+
+1) 59元/年起，保意外、医疗、重疾，全方位守护
+2) 昨日银行卡有支出，点此去查明细
+3) 点餐用上，还能省一笔
+
+=== 期望行为（AlipayParser v4）===
+
+三条都是**既不生成正式账单、也不生成待确认**（ParseResult.Ignore）。
+原因码必须区分：
+  1) `UNSUPPORTED_TEXT` —— 报价既没有交易句式、也没有完成态证据；
+     **不能宣称它是已确认广告**（没证据这么说），只能记为「未支持的文本」；
+  2) `SUMMARY_FILTERED` —— 历史账单汇总 / 支出提醒；
+  3) `PROMOTION_FILTERED` —— 推广文案。
+
+对应测试：
+  AlipayParserTest.aPriceQuoteIsUnsupportedTextAndNotClaimedToBeAnAd
+  AlipayParserTest.anAdWithAnAmountIsIgnoredRatherThanPending
+  AlipayParserTest.theScreenshotSpendingReminderNeverBecomesPending
+  AlipayParserTest.theScreenshotPromoNotificationNeverBecomesPending
+
+=== 与 2026-09-28 样本的关系 ===
+
+样本 2、3 就是 2026-09-28-alipay-promo-and-reminder-noise.txt 里的那两条，
+这里按「带原因码」的 v4 契约再钉一次；样本 1 是本轮新增的报价形态，
+它的关键点是**带金额但没有交易证据**——这正是 v4 删掉的那条
+「无交易动词但有唯一金额 → 待确认」宽泛兜底曾经会放行的类型。

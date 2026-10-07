@@ -1,0 +1,40 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.kotlin/
+.claude/settings.local.json
+
+# 本机密钥、签名材料与服务配置（模板文件除外）
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+google-services.json
+secrets.properties
+signing.properties
+credentials.json
+service-account*.json
+
+# 参考项目源码（只读参考，不随本项目分发）
+/docs/reference-source/
+
+# 真机调试日志可能包含通知正文、账户名或交易标识，只保存在本机
+/docs/verification/**/exported-log*.txt
+
+# 交付产物（唯一命名的 APK 与交付说明，不进版本库）
+/dist/
+
+# 由公开发布脚本生成的独立 Git 仓库，不嵌套提交回开发仓库
+/github-release/

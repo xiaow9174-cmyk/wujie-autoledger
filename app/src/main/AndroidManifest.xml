@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 预算预警要发系统通知；API 33+ 需要运行时授权，设置页在用户进入预警配置时请求。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".AutoLedgerApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AutoLedger">
+
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exchange" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/exchange_paths" />
+        </provider>
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.AutoLedger"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            通知监听服务。android:exported="false" 不影响系统绑定：
+            系统在用户授予“通知使用权”后通过 BIND_NOTIFICATION_LISTENER_SERVICE 绑定本服务。
+        -->
+        <service
+            android:name=".notification.WeChatNotificationListenerService"
+            android:exported="false"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!--
+            增强识别是自动记账的基础系统权限之一。无障碍配置把包名限制在微信与支付宝，
+            且只声明了「读窗口内容」能力；系统未授权时服务不会运行，授权后自动用于补全通知结果。
+        -->
+        <service
+            android:name=".accessibility.EnhancedCaptureService"
+            android:exported="false"
+            android:label="@string/enhanced_capture_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/enhanced_capture_service_config" />
+        </service>
+
+    </application>
+
+</manifest>

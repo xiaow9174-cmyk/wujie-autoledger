@@ -1,0 +1,15 @@
+ M AGENTS.md
+ M PROJECT_CONTEXT.md
+ M app/build.gradle.kts
+ M app/src/main/java/com/autoledger/data/local/DebugNotificationDao.kt
+ M app/src/main/java/com/autoledger/notification/WeChatNotificationListenerService.kt
+ M app/src/main/java/com/autoledger/ui/debug/DebugLogViewModel.kt
+ M app/src/main/java/com/autoledger/ui/home/HomeScreen.kt
+ M app/src/main/java/com/autoledger/ui/settings/SettingsScreen.kt
+ M "docs/\347\234\237\346\234\272\351\252\214\346\224\266.md"
+?? app/src/androidTest/
+?? app/src/main/java/com/autoledger/notification/NotificationProcessor.kt
+?? app/src/test/java/com/autoledger/notification/NotificationProcessorTest.kt
+?? docs/research/
+?? docs/verification/2026-09-23/
+?? samples/2026-09-23-real-device-listener-only.txt

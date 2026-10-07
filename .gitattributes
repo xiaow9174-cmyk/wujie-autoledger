@@ -1,0 +1,5 @@
+# 开发者留言正文要求逐字节保真：关掉 Git 的行尾转换，否则 clone 出来的文件
+# 会是 LF，与作者写下的 CRLF 版本不再「逐字节一致」，也谈不上「换行没变」。
+# 只针对这两个文件，不影响仓库里其它文本。
+docs/developer-message.txt -text
+app/src/main/res/raw/developer_message.txt -text

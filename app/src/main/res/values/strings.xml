@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">误解记账</string>
+    <string name="notification_listener_label">误解记账 通知监听</string>
+    <string name="budget_alert_channel_name">预算预警</string>
+    <string name="budget_alert_channel_description">月支出接近或超过预算时提醒你</string>
+    <string name="budget_alert_title">预算预警</string>
+    <string name="enhanced_capture_service_label">误解记账 增强识别</string>
+    <string name="enhanced_capture_description">只在开启增强识别后读取微信当前页面的交易文字（如转账金额），用于补全通知中缺少金额的账单。只读文本，不点击、不上传。</string>
+</resources>

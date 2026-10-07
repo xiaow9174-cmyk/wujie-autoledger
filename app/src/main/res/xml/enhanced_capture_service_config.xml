@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  增强识别服务的无障碍配置。
+  刻意声明的边界：
+  - packageNames 只列微信与支付宝：其他应用的事件不会送达本服务；
+  - canRetrieveWindowContent：只读窗口内容（文本）；
+  - 不声明 canPerformGestures / canRequestFilterKeyEvents 之外的任何能力：
+    不点击、不模拟手势、不读按键、不截屏。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/enhanced_capture_description"
+    android:notificationTimeout="200"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone" />

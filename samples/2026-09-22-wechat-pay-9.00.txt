@@ -1,0 +1,49 @@
+AutoLedger 真实微信支付通知样本
+采集方式：朋友真机代测（项目开发方本人没有 Android 设备）
+采集时间：2026-09-22 10:17:42 ~ 10:18:12
+导出时间：2026-09-22 10:18:56
+设备型号 / Android 版本 / 微信版本 / 支付场景：均未记录，待补
+
+这是项目拿到的第一个真实样本。此前的样本全部来自模拟器上的
+`cmd notification post`，来源包名固定为 com.android.shell，不是真实微信。
+
+=== 原始日志（逐字复制，未做任何修改）===
+
+=== AutoLedger 通知调试日志 ===
+导出时间：2026-09-22 10:18:56
+共 2 条
+
+--- [1] 2026-09-22 10:17:42 ---
+packageName: com.autoledger.system
+notificationId: 0
+notificationKey:
+title: 通知监听服务已连接
+text: （空）
+subText: （空）
+bigText: （空）
+template: （空）
+textLines: （空）
+matchedKeywords: （无）
+
+--- [2] 2026-09-22 10:18:12 ---
+packageName: com.tencent.mm
+notificationId: -656511598
+notificationKey: 0|com.tencent.mm|-656511598|null|10310
+title: 微信支付
+text: [11条]微信支付: 已支付¥9.00
+subText: （空）
+bigText: （空）
+template: （空）
+textLines: （空）
+matchedKeywords: 微信支付, 支付, 已支付
+extras:
+  android.title = 微信支付
+  android.reduced.images = true
+  android.showChronometer = false
+  android.text = [11条]微信支付: 已支付¥9.00
+  android.progress = 0
+  android.progressMax = 0
+  android.showWhen = true
+  in_conference_scene_mode = false
+  android.progressIndeterminate = false
+  in_full_screen_mode = false

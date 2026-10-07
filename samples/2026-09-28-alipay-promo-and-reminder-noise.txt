@@ -1,0 +1,53 @@
+AutoLedger 真实支付宝通知样本（两条噪声）
+=========================================
+
+来源：com.eg.android.AlipayGphone（支付宝）
+采集方式：项目用户本人真机提供（OPPO Reno 10），以**误解记账「待确认账单」页面截图**的形式
+采集时间：2026-09-28
+截图路径（本机微信临时目录，不随仓库分发）：
+  6933106adc7bf835160682aadb8c68ed.jpg（样本 1）
+  b2f64466f11aa2e3e52e269a278a5078.jpg（样本 2）
+
+=== 截图可见字段（逐字复制）===
+
+样本 1
+  金额：金额未读出
+  时间：2026-09-28 13:32:22
+  需要确认：支付宝通知里没有读到金额
+  通知原文：点餐用上，还能省一笔
+  来源 com.eg.android.AlipayGphone · 解析器 alipay v1
+
+样本 2
+  金额：金额未读出
+  时间：2026-09-28 14:52:34
+  需要确认：支付宝通知里没有读到金额
+  通知原文：昨日银行卡有支出，点此去查明细
+  来源 com.eg.android.AlipayGphone · 解析器 alipay v1
+
+=== 未知字段（截图里没有的，不得当成真实数据）===
+
+  以下字段截图不显示，**本文件不编造**：title、text、bigText、subText、summaryText、
+  infoText、textLines、ticker、flags、groupKey、channelId、notificationId。
+  「通知原文」一列对应的是误解记账入库时保存的合并正文（`rawBody`），
+  解析器实际读到的是 `searchableText`（title + 正文），截图看不到 title，
+  所以下面的测试对 title 取多种可能值分别断言。
+
+=== 解析预期（AlipayParser v3）===
+
+两条都是**明确不是交易**的通知：
+  - 样本 1 是推广文案（无金额、无交易动词、无完成态证据）
+  - 样本 2 是历史支出提醒 / 引导查看明细（有时间范围词 + 入口词，无金额）
+
+预期结果：两条都 ParseResult.Ignore —— 既不生成正式账单，也不生成待确认。
+对应测试：AlipayParserTest.theScreenshotPromoNotificationNeverBecomesPending /
+         theScreenshotSpendingReminderNeverBecomesPending
+
+=== 备注 ===
+
+「解析器 alipay v1」是**该记录保存时**的解析器版本，不能据此认定当时安装的就是旧 APK；
+判断当前版本是否仍复现，以当前源码的测试为准。
+
+样本 1 在 v1 下进入待确认，说明当时解析器读到的文本里存在方向词（v1 的分支只在
+`direction != NONE` 时才会产出「没有读到金额」这条理由），而截图可见的正文里没有任何方向词——
+方向词只能来自截图未显示的 title 字段。本文件不猜它是哪个词，测试改为对 title 取
+「支付宝 / 支付宝红包 / 服务通知 / 无」四种取值分别断言 Ignore。

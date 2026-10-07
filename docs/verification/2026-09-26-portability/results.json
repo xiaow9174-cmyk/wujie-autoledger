@@ -1,0 +1,235 @@
+{
+  "date": "2026-09-26",
+  "version": "0.6.0",
+  "databaseVersion": 11,
+  "apkSha256": "D17BE4B6152B159FD0ABE7AD792C4974D9BC876868A1F53BCAC33809B80239A4",
+  "apkBytes": 19203239,
+  "jvm": [
+    {
+      "name": "com.autoledger.budget.BudgetAlertEngineTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.budget.BudgetRepositoryTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.capture.EnhancedCaptureTest",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.classify.AutoCategoryRuleMatcherTest",
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.classify.TransactionClassifierTest",
+      "tests": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.data.repository.TransactionRepositoryTest",
+      "tests": 39,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.diagnostics.DiagnosticEventTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.AlipayParserTest",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.BankPaymentParserTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.NotificationNormalizerTest",
+      "tests": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.NotificationProcessorTest",
+      "tests": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.ParserRegistryTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.notification.WeChatParserTest",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.BackupFormatTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.BillImportAdapterTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.CsvCodecTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.CsvImportEngineTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.ImportDuplicateDetectorTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.ImportEngineTest",
+      "tests": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.ImportParsingTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.ProvidedBillSampleTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.portability.WorkbookImportReaderTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.ui.debug.DebugLogExportTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.ui.ledger.AutoRuleOfferTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.ui.report.ReportTotalsTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.ui.stats.StatsSummaryTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.util.MoneyFormatTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.autoledger.util.MoneyParserTest",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "android": {
+    "tests": "31",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0"
+  },
+  "sampleVerification": {
+    "wechat": {
+      "records": 158,
+      "expense": 127,
+      "income": 18,
+      "refund": 7,
+      "transfer": 6,
+      "problems": 0
+    },
+    "alipay": {
+      "records": 12,
+      "expense": 12,
+      "problems": 0
+    },
+    "destination": "isolated in-memory Room only"
+  },
+  "uiSmoke": [
+    "SAF real XLSX and CSV preview; no confirmation on provided samples",
+    "synthetic CSV confirmed 2 rows; repeat skips 2",
+    "PNG rendered and visually inspected; MediaStore save; Android chooser opened",
+    "SAF CSV export BOM and 2 rows verified",
+    "SAF backup 11 JSON entries; checksums verified; merge retained 2 rows"
+  ],
+  "mainApkContainsSampleFiles": false
+}

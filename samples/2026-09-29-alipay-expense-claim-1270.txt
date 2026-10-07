@@ -1,0 +1,35 @@
+AutoLedger 真实支付宝通知样本（交易句式 + 推广尾文）
+==================================================
+
+来源：com.eg.android.AlipayGphone（支付宝）
+采集方式：项目用户本人真机提供（**截图转录**，非程序抓取的原始 extras）
+采集时间：2026-09-29
+样本类型：截图可见原文（逐字）；未见字段按未知处理
+
+=== 截图可见原文（逐字）===
+
+你有一笔12.70元的支出，领最高2.7元满5元提现
+
+=== 未知字段（截图不显示，不得当成真实数据）===
+
+title / text / bigText / textLines / messages / ticker / flags / groupKey /
+channelId / notificationId / postTime 均**未知**。测试对 title 取多种可能值
+分别断言，并同时覆盖「正文在 text / bigText / textLines」三种字段位置。
+
+=== 期望行为（AlipayParser v4）===
+
+类型：单笔支出，金额只取交易句式内部的 12.70 元
+预期：Success / EXPENSE / amount=12.70 / merchant=null / confidence=HIGH
+推广金额 2.7 元与 5 元（满减门槛）**不参与交易金额判断**，不产生多个金额歧义，
+也不得被当成商户名。
+
+对应测试：
+  AlipayParserTest.realExpenseClaimWithPromotionAmountsRecordsOnlyTheTransaction
+  AlipayParserTest.promotionAmountsAfterTheTemplateAreNeverTheMerchant
+  AlipayParserTest.theSameSentenceRepeatedInTwoFieldsIsOneTransaction
+
+=== 与既有样本的关系 ===
+
+2026-09-28-alipay-350-mypay.txt：`你在{商户}有一笔{金额}元的免密/自动扣款支付`
+——第二条已验证交易句式。两条共同构成本轮的「已验证交易句式白名单」。
+2026-09-28-alipay-promo-and-reminder-noise.txt：纯推广 / 历史提醒，必须 Ignore。

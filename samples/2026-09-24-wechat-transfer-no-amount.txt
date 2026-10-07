@@ -1,0 +1,28 @@
+AutoLedger 真实通知样本
+========================
+
+捕获时间：2026-09-24 之前（真机日志确认）
+来源：com.tencent.mm（微信）
+场景：微信好友转账 0.01 元（真实业务），通知中没有任何金额
+
+原始字段：
+
+  packageName = com.tencent.mm
+  title = 王俊
+  text = [转账] 已被接收
+  notificationId = 1924001284
+  notificationKey = 0|com.tencent.mm|1924001284|null|10230
+  flags = 0x11
+  isGroupSummary = false
+  groupKey 存在
+  channelId = message_channel_new_id
+  extras 中只有 android.title / android.text（无微信自定义键）
+  金额字段：无
+
+关键结论：
+
+  1. 「微信真实转账事件发生」≠「Android 系统通知一定带金额」。
+  2. 标准模式行为：ParseResult.NeedsReview（类型 TRANSFER、金额 null、对象取 title）。
+     金额必须由用户补录或由增强识别补全，绝不猜测。
+  3. 只有「[转账] 已被接收」这一种正文进了 NeedsReview；
+     其他未验证的转账文案仍走 Unknown（保留原文供研究），不猜格式。

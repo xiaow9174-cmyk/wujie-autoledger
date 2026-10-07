@@ -1,0 +1,24 @@
+AutoLedger 真实支付宝通知样本
+采集方式：项目用户本人真机提供（OPPO Reno 10）
+采集时间：2026-09-28（用户提供原文，精确时刻未记录，待补）
+导出时间：2026-09-28
+设备型号 / Android 版本 / 支付宝版本：OPPO Reno 10，其余待补
+
+这是项目拿到的第一条真实支付宝样本。此前 samples/ 里只有微信样本，
+支付宝解析规则（AlipayParser / AlipayRules）以本样本为唯一已验证格式来源。
+
+=== 原始通知正文（逐字复制，未做任何修改）===
+
+你在湖南云数信息科技有限公司有一笔3.50元的免密/自动扣款支付，点此查看详情。
+
+=== 解析预期（AlipayParser v2 / AlipayRules）===
+
+类型：免密/自动扣款完成通知（模板本身即完成声明）
+预期结果：Success / EXPENSE / amount=3.50 / merchant=湖南云数信息科技有限公司 / confidence=HIGH
+对应测试：AlipayParserTest.theRealAutoPayTemplateBecomesAConfirmedExpenseWithMerchant
+
+=== 备注 ===
+
+误解记账 v1 对该样本的误行为：进待确认（completionBound 只看金额前 24 字符，
+而本模板的完成词在金额后面）。v2 新增支付宝专属模板闸门修复，见
+docs/research/ALIPAY_THREE_WAY_REVIEW.md。
