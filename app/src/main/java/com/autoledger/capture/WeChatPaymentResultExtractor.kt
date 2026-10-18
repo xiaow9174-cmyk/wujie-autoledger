@@ -88,6 +88,9 @@ class WeChatPaymentResultExtractor {
         return PaymentPageEvidence(
             amount = value,
             merchant = merchantFrom(lines, value),
+            merchantDiagnostic = MerchantFieldReader.describe(MerchantFieldReader.read(lines) {
+                isPlausibleName(it, value, explicit = true)
+            }),
             rawText = text,
             paymentTimeHint = LabelledPageTime.parse(text),
             status = status,
@@ -182,6 +185,12 @@ class WeChatPaymentResultExtractor {
      * 用弱候选去否定「页面里有两个名字」这个事实，等于把冲突藏起来。
      */
     private fun merchantFrom(lines: List<PageLine>, amount: BigDecimal): String? {
+        when (val field = MerchantFieldReader.read(lines) { isPlausibleName(it, amount, explicit = true) }) {
+            is MerchantFieldReader.Result.Found -> return field.value
+            is MerchantFieldReader.Result.Conflict -> return null
+            MerchantFieldReader.Result.Rejected -> return null
+            MerchantFieldReader.Result.Missing -> Unit
+        }
         val tiers = listOf(
             payeeInPaymentDescription(lines, amount),
             labelledInOneLine(lines, amount),
@@ -235,7 +244,7 @@ class WeChatPaymentResultExtractor {
     private fun labelThenValue(lines: List<PageLine>, amount: BigDecimal): List<String> {
         return lines.mapIndexedNotNull { index, line ->
             if (!isLabelOnly(line.text)) return@mapIndexedNotNull null
-            val child = lines.getOrNull(index + 1)?.takeIf { it.parent == index }
+            val child = lines.getOrNull(index + 1)?.takeIf { it.parent == line.nodeId }
             val sibling = lines.getOrNull(index + 1)?.takeIf { it.parent == line.parent }
             val value = child ?: sibling ?: return@mapIndexedNotNull null
             value.text.takeIf { isPlausibleName(it, amount) }
@@ -256,7 +265,7 @@ class WeChatPaymentResultExtractor {
         lines.forEachIndexed { index, line ->
             if (!isPlausibleName(line.text, amount)) return@forEachIndexed
             val next = lines.getOrNull(index + 1) ?: return@forEachIndexed
-            val adjacent = next.parent == line.parent || next.parent == index
+            val adjacent = next.parent == line.parent || next.parent == line.nodeId
             if (!adjacent || !isBranchFragment(next.text)) return@forEachIndexed
             val combined = line.text + next.text
             if (combined.length <= MAX_MERCHANT) joined += combined
@@ -287,9 +296,10 @@ class WeChatPaymentResultExtractor {
         value: String,
         amount: BigDecimal,
         rejectLabelPrefix: Boolean = true,
+        explicit: Boolean = false,
     ): Boolean {
         val text = value.trim()
-        if (text.length !in 2..MAX_MERCHANT) return false
+        if (text.length !in 2..(if (explicit) 100 else MAX_MERCHANT)) return false
         if (!HAS_WORD.containsMatchIn(text)) return false
         if (text.contains(amount.toPlainString())) return false
         if (DATE_LIKE.containsMatchIn(text)) return false
@@ -299,7 +309,7 @@ class WeChatPaymentResultExtractor {
         if (LONG_DIGITS.containsMatchIn(text)) return false
         // 包名不是商户名。真机上「平台包名」曾经被当成过商户候选。
         if (PACKAGE_LIKE.matches(text)) return false
-        if (UI_LABELS.any { text == it || text.contains(it) }) return false
+        if (UI_LABELS.any { text == it || (!explicit && text.contains(it)) }) return false
         if (text in EXACT_LABELS) return false
         // 付款描述本身（`扫二维码付款-给收款人甲`）不是商户名：值由档 0 取出来，
         // 取不出来就说明那段文字不可信，不能退而把整行当名字。

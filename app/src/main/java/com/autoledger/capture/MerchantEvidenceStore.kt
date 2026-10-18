@@ -45,6 +45,8 @@ class MerchantEvidenceStore(
         val observedAt: Long = System.currentTimeMillis(),
         /** 页面证据天然是「一笔支付」，所以方向是支出。 */
         val transactionType: TransactionType = TransactionType.EXPENSE,
+        /** 已验证的页身份/实时流程身份，仅内存保留。 */
+        val identity: String? = null,
     )
 
     private val entries = ArrayDeque<Evidence>()
@@ -56,7 +58,10 @@ class MerchantEvidenceStore(
         entries.removeAll {
             it.sourcePackage == evidence.sourcePackage &&
                 it.amount.compareTo(evidence.amount) == 0 &&
-                it.merchant == evidence.merchant
+                it.merchant == evidence.merchant &&
+                it.transactionType == evidence.transactionType &&
+                it.identity == evidence.identity &&
+                it.occurredAt == evidence.occurredAt
         }
         entries.addLast(evidence)
         while (entries.size > capacity) entries.removeFirst()
@@ -74,10 +79,13 @@ class MerchantEvidenceStore(
         amount: BigDecimal,
         transactionType: TransactionType,
         now: Long = System.currentTimeMillis(),
+        occurredAt: Long = now,
+        windowMillis: Long = 60_000L,
     ): Evidence? {
         purge(now)
         val matches = entries.filter {
             it.sourcePackage == sourcePackage &&
+                kotlin.math.abs(it.occurredAt - occurredAt) <= windowMillis &&
                 it.transactionType == transactionType &&
                 it.amount.compareTo(amount) == 0
         }

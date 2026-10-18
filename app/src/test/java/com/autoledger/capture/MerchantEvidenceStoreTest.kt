@@ -15,6 +15,27 @@ import org.junit.Test
  */
 class MerchantEvidenceStoreTest {
 
+    @Test
+    fun sameAmountAndMerchantAtDifferentTimesAreNotCollapsed() {
+        val store = MerchantEvidenceStore()
+        store.record(evidence(occurredAt = 1_000L), now = 1_000L)
+        store.record(evidence(occurredAt = 121_001L, observedAt = 121_001L), now = 121_001L)
+        assertEquals(2, store.size())
+        assertEquals(1_000L, store.claim("com.tencent.mm", BigDecimal("27.50"), TransactionType.EXPENSE,
+            now = 121_001L, occurredAt = 1_000L)?.occurredAt)
+        assertEquals(121_001L, store.claim("com.tencent.mm", BigDecimal("27.50"), TransactionType.EXPENSE,
+            now = 121_001L, occurredAt = 121_001L)?.occurredAt)
+    }
+
+    @Test
+    fun retainedEvidenceOutsideTransactionWindowIsNotClaimed() {
+        val store = MerchantEvidenceStore()
+        store.record(evidence(), now = 1_000L)
+        assertNull(store.claim("com.tencent.mm", BigDecimal("27.50"), TransactionType.EXPENSE,
+            now = 62_000L, occurredAt = 62_000L))
+        assertEquals(1, store.size())
+    }
+
     private fun evidence(
         merchant: String = "遇见小面",
         amount: String = "27.50",

@@ -254,6 +254,13 @@ class PendingRecheckTest {
             storedPending.removeAll { it.id == id }
         }
 
+        override suspend fun fillMerchantIfEmpty(id: Long, merchant: String): Int {
+            val index = storedPending.indexOfFirst { it.id == id && it.merchant.isNullOrEmpty() }
+            if (index < 0) return 0
+            storedPending[index] = storedPending[index].copy(merchant = merchant)
+            return 1
+        }
+
         override suspend fun updateAmount(id: Long, amount: BigDecimal, reason: String) {
             val index = storedPending.indexOfFirst { it.id == id }
             if (index >= 0) storedPending[index] = storedPending[index].copy(amount = amount, reason = reason)

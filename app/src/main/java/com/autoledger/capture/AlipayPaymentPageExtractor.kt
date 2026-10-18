@@ -69,6 +69,23 @@ class AlipayPaymentPageExtractor {
         /** 没有完成态短语，也不是账单/交易详情页——这一页与支付无关。 */
         NOT_A_PAYMENT_PAGE,
 
+        /**
+         * 这是**付款前**的页面：订单页（有金额、有「去支付」）或付款确认页（有「极速付款」）。
+         *
+         * 与 [NOT_A_PAYMENT_PAGE] 分开是刻意的：付款前页面**必须**不记账，但它是
+         * 「一笔付款正在进行」的证据（见 `AlipayPaymentFlowTracker`）。
+         * 混进「与支付无关」里，那笔付款完成页没有交易时间时就无从判断「是不是刚刚这一笔」。
+         */
+        PRE_PAYMENT_PAGE,
+
+        /**
+         * 有完成态短语、但一个可信金额都没有——**付款完成页**上读不到金额。
+         *
+         * 与 [NOT_A_PAYMENT_PAGE] 分开是为了让真机上「完成页没生成补记」这件事
+         * 能一眼区分成「它压根不是完成页」还是「它是完成页但我们没读到金额」。
+         */
+        PRE_PAYMENT_OR_AMOUNT_MISSING,
+
         /** 营销 / 广告 / 非交易内容。 */
         MARKETING_NOISE,
 
@@ -82,6 +99,22 @@ class AlipayPaymentPageExtractor {
         DIRECTION_UNKNOWN,
     }
 
+    /**
+     * 一次读取的**页面形态**：用于让调用方区分「付款前」与「付款完成」。
+     *
+     * 提取器本身不改行为——它只把读到的形态说清楚，由服务决定要不要开始一条实时流程。
+     */
+    enum class PageKind {
+        /** 付款前：有「去支付 / 极速付款 / 立即付费」这类**动作**，且没有完成态。 */
+        PRE_PAYMENT,
+
+        /** 完成态：页面在宣告一笔已经完成的付款。 */
+        COMPLETED,
+
+        /** 其他（详情页、无关页面）。 */
+        OTHER,
+    }
+
     fun extract(root: TextNode): Result {
         val lines = PageTextLines.read(root)
         if (lines.isEmpty()) return Result.Unrecognized(Reason.NOT_A_PAYMENT_PAGE)
@@ -93,7 +126,12 @@ class AlipayPaymentPageExtractor {
         // 只有完成态（或明确的详情页）才算「认得出这是一页支付」。失败 / 待付款字样本身也是
         // 认页证据——它们让调用方记一条「不是完成状态」，而不是让这一页静默消失。
         if (status == PageStatus.COMPLETED && !completedPage && !detailPage) {
-            return Result.Unrecognized(Reason.NOT_A_PAYMENT_PAGE)
+            // 付款前页面是一个**单独的结论**：它说明有一笔付款正在进行。
+            // 但仅凭一个动作词就下这个结论会把浏览页上的「去支付」也算进来，
+            // 所以要求页面上同时有金额形态，或本来就有支付语境的词（确认支付 / 付款方式…）。
+            return Result.Unrecognized(
+                if (hasPrePaymentEvidence(text)) Reason.PRE_PAYMENT_PAGE else Reason.NOT_A_PAYMENT_PAGE,
+            )
         }
         if (PaymentSignal.looksLikeNoise(text)) return Result.Unrecognized(Reason.MARKETING_NOISE)
         // 转账 / 红包 / 收款码不属于「付款成功页 / 账单详情页」这两类，不在这里兜底。
@@ -106,6 +144,9 @@ class AlipayPaymentPageExtractor {
                 // 金额冲突 / 多个说不清关系的候选：如实说「分不出是哪一个」，
                 // 而不是笼统地说「没找到金额」——两者的排查方向完全不同。
                 amountCandidates(lines) > 1 -> Reason.AMOUNT_AMBIGUOUS
+                // 页面在宣告完成、却读不到金额：这是**完成页金额缺失**，不是「与支付无关」。
+                // 分开报，真机上才分得清该补哪一层。
+                completedPage -> Reason.PRE_PAYMENT_OR_AMOUNT_MISSING
                 else -> Reason.AMOUNT_NOT_FOUND
             },
         )
@@ -121,6 +162,7 @@ class AlipayPaymentPageExtractor {
             PaymentPageEvidence(
                 amount = amount.value.abs(),
                 merchant = merchantFrom(lines, amount.value.abs()),
+                merchantDiagnostic = merchantDiagnosis(lines, amount.value.abs()),
                 rawText = text,
                 paymentTimeHint = paymentTimeHint(text),
                 status = status,
@@ -133,6 +175,88 @@ class AlipayPaymentPageExtractor {
 
     /** 页面上全部可读文本（`text` 与 `contentDescription`），诊断与「是不是支付页」判断用。 */
     fun readableText(root: TextNode): String = PageTextLines.read(root).joinToString(" ") { it.text }
+
+    /**
+     * 这一页属于哪一类。**只读、无副作用**，供服务决定要不要开始一条实时付款流程。
+     *
+     * 与 [extract] 共用同一套判据（[hasPrePaymentEvidence] / 完成态白名单），
+     * 两处各写一份必然漂移——漂移的表现会是「提取器认得出完成页，服务却当成付款前页面」。
+     */
+    fun pageKindOf(root: TextNode): PageKind {
+        val text = readableText(root)
+        if (text.isBlank()) return PageKind.OTHER
+        if (PaymentSignal.hasStrongSignal(text) || ALIPAY_COMPLETION.containsMatchIn(text)) {
+            return PageKind.COMPLETED
+        }
+        return if (hasPrePaymentEvidence(text)) PageKind.PRE_PAYMENT else PageKind.OTHER
+    }
+
+    /**
+     * **付款前**页面上的实际支付金额，供实时流程使用。
+     *
+     * 与完成页共用 [resolveAmount] 的字段关系判定，但**允许在仍然分不出时取一个上限**：
+     * 付款前页面只用来建立一条短时流程，金额取大一点只会让「金额必须一致」这条匹配条件
+     * 更严格（宁可匹配不上、也不要把两笔不同的付款配到一起），**绝不会拿去记账**。
+     *
+     * 分不出时取「最大的那个数」还有一个真实依据：付款确认页上的实付金额**永远不会超过**
+     * 同页的原价，而原价恰好是同一页上更大的那个数。取上界等于让完成页的实付
+     * （它会与流程里的数比对）成为唯一决定记录金额的一侧。
+     *
+     * 读不出来就返回 null——调用方据此**不**建立实时流程，而不是拿一个猜的数去记账。
+     */
+    fun payableAmountOf(root: TextNode): BigDecimal? {
+        val lines = PageTextLines.read(root)
+        AlipayMerchantTemplates.confirmationAmount(lines)?.let { return it }
+        val strict = resolveAmount(lines)?.value?.abs()
+        if (strict != null) return strict
+        val claims = claims(lines)
+        val largest = claims
+            .filter { it.inlineRole == null && it.parentRole !in MONEY_ROLES }
+            .filter { it.score >= MoneyParser.MIN_SCORE || it.bareSigned }
+            .maxByOrNull { it.token.value.abs() }
+        if (largest != null) return largest.token.value.abs()
+        // 真机上订单页的金额是「`¥` 一个节点、`16` 一个节点」，拼起来才是 `¥ 16`——
+        // 没有小数点（[MONEY] 认不出），也没有正负号。只把它当**这一页有金额**的佐证，
+        // 取上界用于建立实时流程；完成页那条严格规则才是决定记录金额的一侧。
+        //
+        // 单号 / 日期那类数字要排除（`订单号 2026…`）：它们不是钱，
+        // 收进来只会造出一条金额荒唐、永远匹配不上的流程。
+        return lines
+            .mapNotNull { line ->
+                val raw = BARE_INTEGER.find(line.text)?.groupValues?.get(1) ?: return@mapNotNull null
+                if (NON_MONEY_LABEL.containsMatchIn(line.text)) return@mapNotNull null
+                raw.toBigDecimalOrNull()
+                    // 与其它金额一样统一到两位小数：`16` 与 `16.00` 是同一个数。
+                    ?.setScale(2)
+            }
+            .maxOrNull()
+    }
+
+    /**
+     * 页面上读得到的商户（与金额同源的两档证据）。付款前页面上商户常常没有标签，读不到就是 null。
+     */
+    fun merchantOf(root: TextNode): String? {
+        val lines = PageTextLines.read(root)
+        val amount = payableAmountOf(root) ?: return null
+        return merchantFrom(lines, amount)
+    }
+
+
+    /**
+     * 页面上有「刚刚做了一半的付款」的证据：一个**明确的付款动作词**，
+     * 加上**金额形态**或支付语境词作为佐证。
+     *
+     * 为什么要佐证：`去支付` 三个字在支付宝的浏览页、活动页上到处都是，
+     * 只看到它就宣布「有一笔付款正在进行」，会让实时流程被无关页面反复刷新。
+     * 佐证条件与「金额是否读得出来」无关——真机上金额常常被拆成
+     * `¥` 与 `16` 两个节点、也常常不带小数点，两种形态都算。
+     */
+    private fun hasPrePaymentEvidence(text: String): Boolean {
+        if (!PRE_PAYMENT_ACTION.containsMatchIn(text)) return false
+        // 佐证条件与「金额能不能被提取器读出来」无关：真机上金额常常被拆成 `¥` 与 `16`
+        // 两个节点、也常常不带小数点（`16` 而不是 `16.00`），两种形态都算。
+        return MONEY.containsMatchIn(text) || YUAN_ONLY.containsMatchIn(text)
+    }
 
     /**
      * 一个可信金额：绝对值、是否来自裸小数、以及**符号**。
@@ -463,6 +587,14 @@ class AlipayPaymentPageExtractor {
      * 档内出现多个候选直接返回 null，不往下降。
      */
     private fun merchantFrom(lines: List<PageLine>, amount: BigDecimal): String? {
+        when (val field = MerchantFieldReader.read(lines) { isPlausibleName(it, amount, explicit = true) }) {
+            is MerchantFieldReader.Result.Found -> return field.value
+            is MerchantFieldReader.Result.Conflict -> return null
+            MerchantFieldReader.Result.Rejected -> return null
+            MerchantFieldReader.Result.Missing -> Unit
+        }
+        AlipayMerchantTemplates.find(lines, amount) { isPlausibleName(it, amount, explicit = true) }
+            ?.let { return it.value }
         val tiers = listOf(
             labelledInOneLine(lines, amount),
             labelThenValue(lines, amount),
@@ -472,6 +604,16 @@ class AlipayPaymentPageExtractor {
             tier.singleOrNull()?.let { return it }
         }
         return null
+    }
+
+    private fun merchantDiagnosis(lines: List<PageLine>, amount: BigDecimal): String {
+        val field = MerchantFieldReader.read(lines) { isPlausibleName(it, amount, explicit = true) }
+        if (field == MerchantFieldReader.Result.Missing) {
+            AlipayMerchantTemplates.find(lines, amount) { isPlausibleName(it, amount, explicit = true) }?.let {
+                return "模板=" + it.template + "；取值节点=" + it.nodeId
+            }
+        }
+        return MerchantFieldReader.describe(field)
     }
 
     /** 档 1：值写在标签同行——`商户：麦当劳`、`收款方：张三`。 */
@@ -490,7 +632,7 @@ class AlipayPaymentPageExtractor {
         return lines.mapIndexedNotNull { index, line ->
             if (!isLabelOnly(line.text)) return@mapIndexedNotNull null
             val next = lines.getOrNull(index + 1) ?: return@mapIndexedNotNull null
-            val child = next.takeIf { it.parent == index }
+            val child = next.takeIf { it.parent == line.nodeId }
             val sibling = next.takeIf { it.parent == line.parent }
             val value = child ?: sibling ?: return@mapIndexedNotNull null
             value.text.takeIf { isPlausibleName(it, amount) }
@@ -503,9 +645,9 @@ class AlipayPaymentPageExtractor {
      * 允许数字与括号（`7-11便利店`、`麦当劳(正佳广场店)`），但排除**支付机构 / 支付方式 /
      * 界面文案**——它们出现在商户位是它们的形态而非商户。
      */
-    private fun isPlausibleName(value: String, amount: BigDecimal): Boolean {
+    private fun isPlausibleName(value: String, amount: BigDecimal, explicit: Boolean = false): Boolean {
         val text = value.trim()
-        if (text.length !in 2..MAX_MERCHANT) return false
+        if (text.length !in 2..(if (explicit) 100 else MAX_MERCHANT)) return false
         if (!HAS_WORD.containsMatchIn(text)) return false
         if (text.contains(amount.toPlainString())) return false
         if (DATE_LIKE.containsMatchIn(text)) return false
@@ -514,7 +656,7 @@ class AlipayPaymentPageExtractor {
         if (ORDER_LIKE.containsMatchIn(text)) return false
         if (LONG_DIGITS.containsMatchIn(text)) return false
         // 支付机构 / 支付方式 / 界面文案：`包含即排除`，`查看账单详情` 这类带后缀的也会被挡下。
-        if (NON_MERCHANT_ENTITIES.any { text == it || text.contains(it) }) return false
+        if (NON_MERCHANT_ENTITIES.any { text == it || (!explicit && text.contains(it)) }) return false
         if (PROMO.any { text.contains(it) }) return false
         // 以标签开头的行由前两档负责把「值」取出来；放到这里当候选只会把标签本身当成商户名。
         if (LABEL_WORDS.any { text.startsWith(it) }) return false
@@ -558,6 +700,35 @@ class AlipayPaymentPageExtractor {
 
         /** 转账 / 红包 / 收款码：那几类不由「付款成功页 / 账单详情页」这两条路径兜底。 */
         private val TRANSFER_PAGE = Regex("""转账|发红包|抢红包|收款码|收钱码|扫码收款""")
+
+        /**
+         * **付款前**页面上的动作词。
+         *
+         * 只收「不可能出现在完成页上」的措辞，这是这份词表唯一的存在理由：
+         * - `确认支付` / `确认付款` **不在**这里——它们同时出现在「请确认支付」与
+         *   「确认支付成功」两种语境里，收进来会让一笔已完成付款被当成付款前页面；
+         * - `去支付` / `极速付款` / `立即支付` 只可能是「还没付」。
+         */
+        private val PRE_PAYMENT_ACTION =
+            Regex("""去支付|去付款|立即支付|立即付款|马上支付|极速付款|请支付|支付订单""")
+
+        /**
+         * 无货币符号的整数金额（`16`）。
+         *
+         * 真机日志里订单页的金额就是 `¥` 与 `16` 两个**分开的节点**
+         * （`text=¥` 一行、`text=16` 一行），带小数点的 [MONEY] 匹配不到它。
+         * 这里只把它当作「这一页有金额」的**佐证**，绝不用它来定交易金额。
+         */
+        private val YUAN_ONLY = Regex("""(?:^|\s)[¥￥]?\s?\d{1,6}(?:\s|$)""")
+
+        /**
+         * 整行就是一个整数金额（`16`）。
+         *
+         * 真机订单页把 `¥` 与金额拆成两个节点，拼起来是 `¥ 16`——没有小数点、
+         * 也没有正负号，[MONEY] 认不出来。它**只用来判断「这一页有金额」并取一个上界**，
+         * 绝不作为交易金额写入任何待确认或账单。
+         */
+        private val BARE_INTEGER = Regex("""(?:^|\s)[¥￥]?\s?(\d{1,6})(?:\s|$)""")
 
         /** 完成态短语里的方向。**只用这张白名单**，不扫任意文本里的「收入」二字。 */
         private val EXPENSE_STATUS =

@@ -97,7 +97,6 @@ import java.time.LocalDate
  * 商户位为空时的界面占位文案。**只是显示用的字面量，永不写进 `merchant` 字段**——
  * 一旦落库，「还没读到商户」与「商户就叫这个名字」就再也分不开了。
  */
-private const val MERCHANT_PLACEHOLDER = "待补充商户"
 
 @Composable
 fun LedgerScreen(
@@ -442,13 +441,9 @@ private fun TransactionRow(
     val option = CategoryOption.resolve(item.customCategoryId, item.category, options)
     // 推测只在「系统给的、用户还没确认」时成立；自定义分类是用户亲手选的，永远不算推测。
     val suggested = item.category != null && !item.confirmedByUser
-    // 白色账单区显示的是「这笔钱给了谁」：有商户就显示商户（用户认得的正是它），
-    // 没有则退回备注，再没有就显示占位文案。**不拿分类名冒充商户**——
-    // 分类已经由左边的方块和右侧的小字表达了，再拿它填商户位只会让人以为读到了商户。
+    // 商户缺失时留空，分类与时间仍独立显示；备注保留在展开详情中。
     val merchant = item.merchant?.takeIf { it.isNotBlank() }
-    val note = item.note?.takeIf { it.isNotBlank() }
-    val title = merchant ?: note ?: MERCHANT_PLACEHOLDER
-    val titleIsPlaceholder = merchant == null && note == null
+    val title = merchant.orEmpty()
     Column {
         Row(
             modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.height(62.dp).padding(horizontal = 14.dp),
@@ -460,8 +455,7 @@ private fun TransactionRow(
                 Text(
                     title,
                     style = MaterialTheme.typography.bodyLarge,
-                    // 占位文案用弱色，免得「待补充商户」看起来像一个真的商户名。
-                    color = if (titleIsPlaceholder) LedgerMuted else LedgerInk,
+                    color = LedgerInk,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -483,8 +477,8 @@ private fun TransactionRow(
                 if (suggested) TextButton(onClick = onConfirm) { Text("确认分类") }
                 if (item.note != null) KeyValueRow("备注", item.note)
                 if (item.rawNotificationText.isNotEmpty()) KeyValueRow("通知原文", item.rawNotificationText)
-                // 详情里要能看全：列表里被省略的长商户名在这里完整显示；确实是空的就说清楚是「待补充」。
-                KeyValueRow("商户", merchant ?: MERCHANT_PLACEHOLDER)
+                // 详情保留完整商户，未识别时也留空。
+                KeyValueRow("商户", merchant.orEmpty())
                 // 来源显示可读名称（微信 / 支付宝 / 银行）；技术包名留在调试日志页，日常界面不出现。
                 KeyValueRow("来源", SourceName.of(item.sourcePackage))
                 KeyValueRow("指纹", item.fingerprint)

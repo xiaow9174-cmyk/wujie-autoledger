@@ -14,10 +14,14 @@ android {
         minSdk = 26
         targetSdk = 34
         // 版本必须能区分新旧安装包：同一个 versionCode 的两次构建，系统与用户都分不出装的是哪一个。
-        // 0.6.5(12)：转账通知与完成详情页唯一对应时直接生成正式转账账单；通知缺席时详情页生成
-        // 待确认补记；多笔同额转账不再粗暴合并；退款服务说明不再误杀正常付款页。
-        versionCode = 12
-        versionName = "0.6.5"
+        // 0.6.6(13)：支付宝付款完成页**没有交易时间**时，只要它是刚刚这次付款流程的完成页
+        // （两分钟内、金额一致、唯一对应），就生成一条待确认补记，不再彻底漏记；
+        // 历史页面依旧不会被记成今天的支出。配套修掉来源写死「微信」的页面转储标题。
+        // 0.6.7(14)：商户证据传递、真实节点结构与显式字段取值、按交易时间关联。
+        // 0.6.8(15)：商户缺失留空，不显示催补占位文案；解析规则不变。
+        // 0.6.9(16)：无标签商户模板、确认页实付定位、订单元数据只补既有支出。
+        versionCode = 16
+        versionName = "0.6.9"
         // versionCode 之外还留一个构建时间：同一 versionCode 若再次打包，导出头仍能分辨。
         buildConfigField("long", "BUILD_TIME_MILLIS", System.currentTimeMillis().toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

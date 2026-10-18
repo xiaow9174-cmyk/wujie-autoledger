@@ -93,6 +93,33 @@ object AlipayTrace {
     const val GROUP_SUMMARY_READ_FAILED = "GROUP_SUMMARY_READ_FAILED"
     const val GROUP_SUMMARY_CHILDREN_FILTERED = "GROUP_SUMMARY_CHILDREN_FILTERED"
 
+    // ── 页面链路的实时付款流程（2026-10-09 真机漏记） ──────────────
+    //
+    // 这七个码是**给下一份真机日志用的**：一眼看出「为什么采用了观察时间」、
+    // 「为什么没有采用」、「有没有生成待确认」、「是不是因为重复而没有新增」。
+    // 复用的既有码：重复时看 DEDUP_MATCH，已有账单时看 BILL_ALREADY_EXISTS。
+
+    /** 看到付款前页面（订单页 / 确认页），只建立短时流程，不记账。 */
+    const val ALIPAY_PRE_PAYMENT_OBSERVED = "ALIPAY_PRE_PAYMENT_OBSERVED"
+
+    /** 完成页与刚刚的流程唯一对应。 */
+    const val ALIPAY_LIVE_FLOW_MATCHED = "ALIPAY_LIVE_FLOW_MATCHED"
+
+    /** 完成页缺交易时间，但流程唯一对应 → 已生成待确认补记。 */
+    const val ALIPAY_LIVE_COMPLETION_PENDING_SAVED = "ALIPAY_LIVE_COMPLETION_PENDING_SAVED"
+
+    /** 完成页缺交易时间，且没有任何还活着的流程可对应（过期 / 历史页面）。 */
+    const val ALIPAY_LIVE_FLOW_EXPIRED = "ALIPAY_LIVE_FLOW_EXPIRED"
+
+    /** 完成页同时匹配到多条流程——不猜、也不记账。 */
+    const val ALIPAY_LIVE_FLOW_AMBIGUOUS = "ALIPAY_LIVE_FLOW_AMBIGUOUS"
+
+    /** 历史页面缺交易时间：**没有**用当前时间补记。 */
+    const val ALIPAY_HISTORICAL_PAGE_TIME_MISSING = "ALIPAY_HISTORICAL_PAGE_TIME_MISSING"
+
+    /** 完成页有完成态、却读不出唯一金额——补记录不了，但**不是**普通页面。 */
+    const val ALIPAY_LIVE_COMPLETION_AMOUNT_MISSING = "ALIPAY_LIVE_COMPLETION_AMOUNT_MISSING"
+
     /** 通知里各文本字段的存在清单——只有字段名，没有内容。 */
     fun presentFields(data: NotificationData): String =
         listOfNotNull(

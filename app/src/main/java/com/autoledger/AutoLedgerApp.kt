@@ -113,6 +113,16 @@ class AutoLedgerApp : Application() {
      */
     val merchantEvidence = com.autoledger.capture.MerchantEvidenceStore()
 
+    /**
+     * 支付宝**实时付款流程**的短时证据（进程内）。
+     *
+     * 付款前页面（订单页 / 确认页）被看到时记一条，付款完成页出现时用它证明
+     * 「这是刚刚这一笔」——**只有这样才允许拿观察时间当临时交易时间**。
+     * 超过两分钟自动过期，进程重启后不恢复：所以用户打开昨天或上个月的历史订单详情页时，
+     * 永远不会认领到一条几个小时前的流程（见 `AlipayPaymentFlowTracker`）。
+     */
+    val alipayPaymentFlow = com.autoledger.capture.AlipayPaymentFlowTracker()
+
     val categoryLearningRepository: CategoryLearningRepository by lazy {
         CategoryLearningRepository(database.categoryLearningDao())
     }

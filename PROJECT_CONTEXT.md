@@ -2273,3 +2273,9 @@ Room schema 未动。
 - APK SHA-256 复核为
   `D677CE1076A0069398BD8219EFCB33A5F7A04A156316E4441F9AEAA722FB304E`，与第 39 节一致。
 - 本机未安装 GitHub CLI，公开仓库也尚未配置 remote；实际上传需先在 GitHub 创建空仓库，或安装并登录 `gh`。
+
+## 公开发布更新：0.6.9（2026-10-18）
+
+本次公开源码同步至 0.6.9 / versionCode 16，Room v15。包含支付宝无标签完成/确认页商户模板、实付定位、订单元数据补充已有支出、按身份与时间补全、空商户留白及诊断范围调整。安装包从 GitHub Releases 下载，不放入源码仓库。
+
+JVM 718 项（0 失败、2 跳过）；capture instrumentation 31 项（0 失败）；lint 0 error / 56 warning。公开说明见 README 与 docs/releases/v0.6.9.md。支持范围明确排除 HarmonyOS 4.0 及以上。APK 沿用 Debug 证书；版本名称不等于生产签名类型。原始真机日志、第三方 APK、反编译证据和本机配置不随源码同步。

@@ -58,6 +58,8 @@ data class NodeSnapshot(
     val className: String?,
     val viewIdResourceName: String?,
     val boundsInScreen: String?,
+    val nodeId: Int = -1,
+    val parentId: Int = -1,
 )
 
 /**
@@ -148,18 +150,21 @@ class WeChatTransferExtractor {
      */
     fun snapshot(root: TextNode, limit: Int = DEFAULT_SNAPSHOT_LIMIT): List<NodeSnapshot> {
         val out = mutableListOf<NodeSnapshot>()
-        fun walk(node: TextNode, depth: Int) {
+        fun walk(node: TextNode, depth: Int, parentId: Int) {
             if (out.size >= limit || depth > MAX_DEPTH) return
+            val nodeId = out.size
             out += NodeSnapshot(
                 text = node.text?.trim().takeIf { !it.isNullOrEmpty() },
                 contentDescription = node.contentDescription?.trim().takeIf { !it.isNullOrEmpty() },
                 className = node.className,
                 viewIdResourceName = node.viewIdResourceName,
                 boundsInScreen = node.boundsInScreen,
+                nodeId = nodeId,
+                parentId = parentId,
             )
-            node.children.forEach { walk(it, depth + 1) }
+            node.children.forEach { walk(it, depth + 1, nodeId) }
         }
-        walk(root, 0)
+        walk(root, 0, -1)
         return out
     }
 

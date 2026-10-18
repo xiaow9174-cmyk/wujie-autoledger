@@ -288,7 +288,7 @@ class MerchantEnrichmentTest {
             ) as AlipayPaymentPageExtractor.Result.Recognized
             ).page
 
-        assertTrue(repo.savePendingFromPage(page, "com.eg.android.AlipayGphone"))
+        assertTrue(repo.savePendingFromPage(page, "com.eg.android.AlipayGphone", page.paymentTimeHint))
 
         val pending = target.pendingTransactionDao().observeAll().first().single()
         assertEquals("待确认补记必须是 43.00，绝不能是优惠的 5.00", BigDecimal("43.00"), pending.amount)

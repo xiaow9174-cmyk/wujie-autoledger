@@ -263,7 +263,8 @@ class TransactionRepository(
         type: TransactionType,
     ) {
         val store = merchantEvidence ?: return
-        val evidence = store.claim(sourcePackage, amount, type) ?: return
+        val row = dao.findById(id) ?: return
+        val evidence = store.claim(sourcePackage, amount, type, occurredAt = row.occurredAt) ?: return
         if (fillMerchant(id, evidence.merchant)) {
             onPageDiagnostic(
                 DiagnosticEvent.MERCHANT_FILLED.title,
@@ -523,38 +524,46 @@ class TransactionRepository(
      * 为什么要补记：页面是唯一在场的证据，而通知可能晚到、可能被聚合吞掉、也可能永远不会来。
      * 由用户确认后才入账——**页面证据不自动变成账单**（自动记账不能拿 UI 文本当事实）。
      *
-     * 幂等：`notificationKey` 由「页身份」构成（有单号用单号，没有就用金额 + 交易时间），
-     * 所以同一页面反复打开只会留一条（[hasPageBackedPending] 先查，指纹唯一索引再兜一层）。
+     * 幂等：`notificationKey` 由**页身份**构成（见 [PageIdentity]），所以同一页面反复打开
+     * 只会留一条（[hasPageBackedPending] 先查，指纹唯一索引再兜一层）。
      *
-     * @param occurredAt **页面标注的交易时间**。没有标注就返回 false——
-     *   用「打开时间」充数会让一条历史页补记挂上今天的时间，那是假数据。
+     * @param occurredAt 这笔补记的**临时交易时间**。
+     *   - 页面标注了交易时间 → 用它（历史详情页走的也是这一条）；
+     *   - 页面没标注、但属于**刚刚发生的实时付款流程** → 用这次流程的观察时间
+     *     （由调用方通过 `identity = PageIdentity.LiveFlow` 声明，见 `AlipayPaymentFlowTracker`）。
+     *   - **null 表示没有依据**（页面没标注、也没有对应的实时流程）→ 直接返回 false，
+     *     调用方据此不补记。绝不用「打开页面的时间」凑数：那会把历史页记成今天的支出。
+     * @param identity 页身份。默认按「有单号用单号，否则金额 + 交易时间」推导；
+     *   实时付款流程传 [PageIdentity.LiveFlow]，用**稳定的流程 id** 取代会变的观察时间。
      */
     suspend fun savePendingFromPage(
         payment: com.autoledger.capture.PaymentPageEvidence,
         sourcePackage: String,
+        occurredAt: Long?,
+        identity: PageIdentity? = null,
     ): Boolean {
-        val occurredAt = payment.paymentTimeHint ?: return false
+        val at = occurredAt ?: return false
+        val pageIdentity = identity ?: PageIdentity.of(payment, at)
         val body = payment.rawText.take(RAW_TEXT_LIMIT)
         val review = ParseResult.NeedsReview(
             parserId = PAGE_PARSER_ID,
             parserVersion = PAGE_PARSER_VERSION,
             // 说明里带上**来源与「来自详情页」**：用户在待确认列表里要能一眼看出
             // 这条不是通知来的，而是打开某一页时读到的——两者的可信程度不一样。
-            reason = "来自${SourceName.of(sourcePackage)}详情页：读到一笔已完成交易，" +
-                "但同来源的时间窗口里没有对应账单；确认后才入账",
+            reason = pagePendingReason(sourcePackage, pageIdentity),
             code = PAGE_PENDING_CODE,
             amount = payment.amount,
             transactionType = payment.transactionType,
             merchant = payment.merchant,
-            occurredAt = occurredAt,
+            occurredAt = at,
             confidence = com.autoledger.notification.ParseConfidence.MEDIUM,
         )
         val notification = NormalizedNotification(
             source = com.autoledger.data.model.NotificationData(
                 packageName = sourcePackage,
-                notificationKey = pageKey(payment, occurredAt),
+                notificationKey = pageIdentity.key(sourcePackage),
                 notificationId = 0,
-                postTime = occurredAt,
+                postTime = at,
                 flags = 0,
                 group = null,
                 groupKey = null,
@@ -574,7 +583,7 @@ class TransactionRepository(
             rawBody = body,
             aggregatedCount = null,
         )
-        if (pendingDao.findByKey(pageKey(payment, occurredAt)) != null) return false
+        if (pendingDao.findByKey(pageIdentity.key(sourcePackage)) != null) return false
         return savePending(review, notification)
     }
 
@@ -584,25 +593,44 @@ class TransactionRepository(
      * 身份 = 页身份键，不是「同额的任意补记」——两笔同额交易不该共享一条补记。
      */
     suspend fun hasPageBackedPending(
-        payment: com.autoledger.capture.PaymentPageEvidence,
+        sourcePackage: String,
+        amount: java.math.BigDecimal,
         occurredAt: Long,
-    ): Boolean = pendingDao.findByKey(pageKey(payment, occurredAt)) != null
+        identity: PageIdentity,
+    ): Boolean = pendingDao.findByKey(identity.key(sourcePackage)) != null
 
-    /** 页身份：有交易单号就用单号（同一笔的最强身份），否则退回金额 + 交易时间。 */
-    private fun pageKey(
-        payment: com.autoledger.capture.PaymentPageEvidence,
-        occurredAt: Long,
-    ): String = Fingerprint.of(
-        "page",
-        payment.orderId ?: payment.amount.toPlainString(),
-        occurredAt.toString(),
-    )
+    suspend fun fillPagePendingMerchant(sourcePackage: String, identity: PageIdentity, merchant: String): Boolean {
+        val value = merchant.trim().takeIf { it.isNotEmpty() } ?: return false
+        val row = pendingDao.findByKey(identity.key(sourcePackage)) ?: return false
+        return pendingDao.fillMerchantIfEmpty(row.id, value) > 0
+    }
+
+
+    /** 页面补记给用户看的说明。实时流程补记要写清**时间是怎么来的**。 */
+    private fun pagePendingReason(sourcePackage: String, identity: PageIdentity): String {
+        val from = "来自${SourceName.of(sourcePackage)}详情页：读到一笔已完成交易，"
+        return when (identity) {
+            is PageIdentity.LiveFlow ->
+                from + "但同来源的时间窗口里没有对应账单；" +
+                    "页面没有标注交易时间，时间取自刚刚这次付款流程的观察时刻；确认后才入账"
+            is PageIdentity.Page ->
+                from + "但同来源的时间窗口里没有对应账单；确认后才入账"
+        }
+    }
 
     companion object {
         /** 手动记账在来源包名字段里的取值。它不是一个真正的包名，只用于区分来源。 */
         /** 页面补记的解析器标识：它不是通知解析器的产物，必须能与通知侧分开统计。 */
         const val PAGE_PARSER_ID = "accessibility"
-        const val PAGE_PARSER_VERSION = 2
+
+        /**
+         * 页面补记的解析器版本。
+         *
+         * v3：实时付款流程补记（完成页没有交易时间时用这次流程的观察时间）与
+         * 「按流程 id 去重」的页身份。旧记录写的是 v2，`PendingRecheck` 会把两者并排显示，
+         * 便于判断某条记录是哪套规则生成的。
+         */
+        const val PAGE_PARSER_VERSION = 3
         const val PAGE_PENDING_CODE = "PAGE_EVIDENCE"
 
         /** 页面原文入库存储上限：长页面不该把一张待确认撑成几百 KB。 */
@@ -810,6 +838,13 @@ class TransactionRepository(
      *
      * @return 真的写入了才返回 true，便于调用方记诊断。
      */
+    /** 订单名称只补已有账单，不创建交易或待确认；下单时间不是付款时间。 */
+    suspend fun enrichMerchantFromOrder(sourcePackage: String, order: com.autoledger.capture.OrderMerchantEvidence): Boolean {
+        val candidates = candidatesInWindow(sourcePackage, order.orderedAt, order.orderedAt + com.autoledger.capture.OrderMerchantEvidence.WINDOW_MILLIS + 1)
+        val row = order.matchingBill(candidates) ?: return false
+        return fillMerchant(row.id, order.merchant)
+    }
+
     suspend fun fillMerchant(id: Long, merchant: String): Boolean {
         val value = merchant.trim()
         if (value.isEmpty()) return false

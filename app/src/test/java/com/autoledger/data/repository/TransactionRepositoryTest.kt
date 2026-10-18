@@ -147,6 +147,13 @@ class TransactionRepositoryTest {
 
         override suspend fun delete(id: Long) { pending.removeAll { it.id == id } }
 
+        override suspend fun fillMerchantIfEmpty(id: Long, merchant: String): Int {
+            val index = pending.indexOfFirst { it.id == id && it.merchant.isNullOrEmpty() }
+            if (index < 0) return 0
+            pending[index] = pending[index].copy(merchant = merchant)
+            return 1
+        }
+
         override suspend fun updateAmount(id: Long, amount: java.math.BigDecimal, reason: String) {
             val index = pending.indexOfFirst { it.id == id }
             if (index >= 0) pending[index] = pending[index].copy(amount = amount, reason = reason)
@@ -1266,7 +1273,7 @@ class TransactionRepositoryTest {
 
     @Test
     fun aCompletePageWithoutAMatchingBillBecomesAPendingBackfill() = runBlocking {
-        val created = repository.savePendingFromPage(pagePayment(), "com.tencent.mm")
+        val created = repository.savePendingFromPage(pagePayment(), "com.tencent.mm", EVENING)
 
         assertTrue(created)
         assertEquals(1, pending.size)
@@ -1282,9 +1289,9 @@ class TransactionRepositoryTest {
     @Test
     fun reopeningTheSamePageDoesNotCreateASecondBackfill() = runBlocking {
         // 页面重复打开：身份键相同 → 只留一条（重复识别必须幂等）。
-        assertTrue(repository.savePendingFromPage(pagePayment(), "com.tencent.mm"))
-        assertFalse(repository.savePendingFromPage(pagePayment(), "com.tencent.mm"))
-        assertTrue("补记还在——没有因为重复打开而被再造一条", repository.hasPageBackedPending(pagePayment(), EVENING))
+        assertTrue(repository.savePendingFromPage(pagePayment(), "com.tencent.mm", EVENING))
+        assertFalse(repository.savePendingFromPage(pagePayment(), "com.tencent.mm", EVENING))
+        assertTrue("补记还在——没有因为重复打开而被再造一条", repository.hasPageBackedPending("com.tencent.mm", pagePayment().amount, EVENING, com.autoledger.data.repository.PageIdentity.of(pagePayment(), EVENING)))
 
         assertEquals(1, pending.size)
     }
@@ -1292,7 +1299,7 @@ class TransactionRepositoryTest {
     @Test
     fun aPageWithoutLabelledTimeNeverBecomesAPending() = runBlocking {
         // 没有标注交易时间就无法确认同一笔；用「打开时间」充数会造出一条错日期的待确认。
-        assertFalse(repository.savePendingFromPage(pagePayment(paymentTime = null), "com.tencent.mm"))
+        assertFalse(repository.savePendingFromPage(pagePayment(paymentTime = null), "com.tencent.mm", null))
         assertTrue(pending.isEmpty())
     }
 
@@ -1300,7 +1307,7 @@ class TransactionRepositoryTest {
     fun theNotificationArrivingLaterSupersedesThePageBackfill() = runBlocking {
         // 页面先到 → 生成补记；通知随后到账 → 正式账单入库，补记被收掉，
         // 两条并存会让用户确认出一张重复的账单。
-        assertTrue(evidenceRepository.savePendingFromPage(pagePayment(), "com.tencent.mm"))
+        assertTrue(evidenceRepository.savePendingFromPage(pagePayment(), "com.tencent.mm", EVENING))
 
         val outcome = evidenceRepository.save(parsed("36.80", merchant = null, postTime = EVENING), source(EVENING))
 
@@ -1314,8 +1321,8 @@ class TransactionRepositoryTest {
     fun oneNotificationNeverDeletesTwoSameAmountPageBackfills() = runBlocking {
         val first = pagePayment(orderId = "ORDER-ONE", paymentTime = EVENING)
         val second = pagePayment(orderId = "ORDER-TWO", paymentTime = EVENING + 20_000L)
-        assertTrue(evidenceRepository.savePendingFromPage(first, "com.tencent.mm"))
-        assertTrue(evidenceRepository.savePendingFromPage(second, "com.tencent.mm"))
+        assertTrue(evidenceRepository.savePendingFromPage(first, "com.tencent.mm", first.paymentTimeHint))
+        assertTrue(evidenceRepository.savePendingFromPage(second, "com.tencent.mm", second.paymentTimeHint))
 
         evidenceRepository.save(parsed("36.80", postTime = EVENING + 5_000L), source(EVENING + 5_000L))
 
@@ -1325,7 +1332,7 @@ class TransactionRepositoryTest {
     @Test
     fun aBillForADifferentTimeDoesNotSwallowTheBackfill() = runBlocking {
         // 同额但交易时间不同 → 不是同一笔，补记不能被收掉。
-        assertTrue(repository.savePendingFromPage(pagePayment(), "com.tencent.mm"))
+        assertTrue(repository.savePendingFromPage(pagePayment(), "com.tencent.mm", EVENING))
 
         repository.save(parsed("36.80", postTime = EVENING + 10 * 60_000L), source(EVENING + 10 * 60_000L))
 
@@ -1349,7 +1356,7 @@ class TransactionRepositoryTest {
         listOf("麦当劳" to Category.FOOD, "遇见小面" to Category.FOOD).forEach { (merchant, expected) ->
             pending.clear()
             saved.clear()
-            assertTrue(repository.savePendingFromPage(pagePayment(merchant = merchant), "com.tencent.mm"))
+            assertTrue(repository.savePendingFromPage(pagePayment(merchant = merchant), "com.tencent.mm", EVENING))
 
             repository.confirmPending(pending.single().id, "36.80", TransactionType.EXPENSE, merchant)
 

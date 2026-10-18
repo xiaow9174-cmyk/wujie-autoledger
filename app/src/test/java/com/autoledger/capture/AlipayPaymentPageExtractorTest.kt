@@ -3,6 +3,7 @@ package com.autoledger.capture
 import com.autoledger.data.model.TransactionType
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -317,5 +318,159 @@ class AlipayPaymentPageExtractorTest {
     fun anEmptyOrOrdinaryPageIsNotRecognised() {
         assertEquals(AlipayPaymentPageExtractor.Reason.NOT_A_PAYMENT_PAGE, reasonOf("消息", "晚上一起吃个饭"))
         assertTrue(extractor.extract(Node()) is AlipayPaymentPageExtractor.Result.Unrecognized)
+    }
+
+    // ── 真机形态（脱敏后）：支付宝点餐付款的「付款前 → 付款完成」三步 ──
+    //
+    // 逐行文案来自 2026-10-09 的真机节点转储，**商户已替换为「测试餐饮商户」**，
+    // 银行卡尾号、订单号、真实商户名都没有进入测试仓库。节点结构按真机那样拆开：
+    // 金额被拆成 `¥`（`text=¥`）与数字两个节点、`¥16.00` 与优惠文案同处一行。
+
+    /** 付款确认页：真机上这一页有实付金额、原价、优惠，以及「极速付款」。 */
+    private fun alipayConfirmPage(): TextNode = page(
+        "更改付款方式",
+        "测试餐饮商户",
+        "¥",
+        "15.87",
+        "¥16.00",
+        "碰友日立减优惠0.13元",
+        "测试银行",
+        "储蓄卡(0000)",
+        "优先使用此方式，按支付顺序完成付款",
+        "极速付款",
+    )
+
+    /** 付款前订单页（小程序 WebView）：`¥` 与整数金额分成两个节点，动作是「去支付」。 */
+    private fun alipayOrderPage(): TextNode = page(
+        "下单",
+        "桌号：00",
+        "测试餐饮商户",
+        "测试商品（粉）",
+        "¥",
+        "16",
+        "x1份",
+        "去支付",
+    )
+
+    @Test
+    fun aPaymentConfirmationPageIsRecognisedAsPrePaymentAndNeverBooked() {
+        // 这一页上有完整金额，就是没有完成态——**它是付款前页面，绝不能记账**。
+        val result = extractor.extract(alipayConfirmPage())
+
+        assertTrue("付款前页面不能被当成完成页：$result", result is AlipayPaymentPageExtractor.Result.Unrecognized)
+        assertEquals(
+            AlipayPaymentPageExtractor.Reason.PRE_PAYMENT_PAGE,
+            (result as AlipayPaymentPageExtractor.Result.Unrecognized).reason,
+        )
+        assertEquals(AlipayPaymentPageExtractor.PageKind.PRE_PAYMENT, extractor.pageKindOf(alipayConfirmPage()))
+    }
+
+    @Test
+    fun anOrderPageWithAGoToPayButtonIsAlsoPrePayment() {
+        val result = extractor.extract(alipayOrderPage())
+
+        assertTrue("订单页不是完成页：$result", result is AlipayPaymentPageExtractor.Result.Unrecognized)
+        assertEquals(
+            AlipayPaymentPageExtractor.Reason.PRE_PAYMENT_PAGE,
+            (result as AlipayPaymentPageExtractor.Result.Unrecognized).reason,
+        )
+        assertEquals(AlipayPaymentPageExtractor.PageKind.PRE_PAYMENT, extractor.pageKindOf(alipayOrderPage()))
+    }
+
+    @Test
+    fun aPrePaymentPageWithSeveralAmountsStillYieldsAnUpperBoundForTheLiveFlow() {
+        // 付款前页面同时有 15.87（实付）、16.00（原价）、0.13（优惠）时，完成页那条
+        // 严格规则会判「分不出」——这一页本来就不该记账，所以这里只取一个**上界**
+        // （原价 16.00），让「金额必须一致」这条匹配条件更严格。
+        // 记录下来的金额由完成页决定（见 `theActualPayableAmountBeatsTheOriginalPriceAndTheDiscount`）。
+        val bound = extractor.payableAmountOf(alipayConfirmPage())
+
+        assertNotNull(bound)
+        assertTrue(
+            "上界必须覆盖页面上的实付金额：$bound",
+            bound!!.compareTo(BigDecimal("15.87")) >= 0,
+        )
+    }
+
+    @Test
+    fun theOrderPageAmountIsReadEvenWhenTheCurrencySignIsItsOwnNode() {
+        // 订单页只有 16（没有小数、`¥` 是独立节点）：仍要能读出「这一页有金额」，
+        // 否则付款前页面建立不了实时流程，几秒后的完成页就无从对应。
+        assertEquals(BigDecimal("16.00"), extractor.payableAmountOf(alipayOrderPage()))
+    }
+
+    @Test
+    fun aCompletionPageStillWinsOverThePrePaymentRules() {
+        // 完成页上即便同时出现「去支付」这类残留文案，完成态优先——它仍然是一页已完成的付款。
+        val page = page("付款成功", "¥15.87", "商户：测试餐饮商户", "去支付")
+
+        assertEquals(AlipayPaymentPageExtractor.PageKind.COMPLETED, extractor.pageKindOf(page))
+        val result = extractor.extract(page)
+        assertTrue(result is AlipayPaymentPageExtractor.Result.Recognized)
+        assertEquals(BigDecimal("15.87"), (result as AlipayPaymentPageExtractor.Result.Recognized).page.amount)
+    }
+
+    @Test
+    fun aCompletionReceiptKeepsThePaidAmountAndItsMerchant() {
+        // 真机完成页的形态（脱敏）：实付、原价、优惠同页，商户与金额都要读对。
+        val page = page(
+            "付款成功",
+            "实付金额 ¥15.87",
+            "¥16.00",
+            "碰友日立减优惠0.13元",
+            "商户：测试餐饮商户",
+        )
+
+        val result = extractor.extract(page) as AlipayPaymentPageExtractor.Result.Recognized
+        assertEquals("实付是 15.87，不是原价 16.00", BigDecimal("15.87"), result.page.amount)
+        assertEquals("测试餐饮商户", result.page.merchant)
+        assertEquals(TransactionType.EXPENSE, result.page.transactionType)
+    }
+
+    @Test
+    fun twoUnlabelledAmountsOnOnePageAreStillGivenUp() {
+        // 没有「实付」这类指名标签时，`15.87` 与 `16.00` 分不出哪一个是本笔金额——
+        // 放弃，而不是取第一个或取最大的。
+        val result = extractor.extract(page("付款成功", "¥15.87", "¥16.00", "碰友日立减优惠0.13元"))
+
+        assertEquals(
+            AlipayPaymentPageExtractor.Reason.AMOUNT_AMBIGUOUS,
+            (result as AlipayPaymentPageExtractor.Result.Unrecognized).reason,
+        )
+    }
+
+    @Test
+    fun aLongOrderNumberOnAPrePaymentPageIsNeverMistakenForAnAmount() {
+        // `订单号 2026…` 也满足「独立整数」的形态。它不是钱：收进来只会造出一条
+        // 金额荒唐、永远匹配不上的实时流程。
+        assertEquals(
+            null,
+            extractor.payableAmountOf(page("订单号 20260928123456", "极速付款")),
+        )
+    }
+
+    @Test
+    fun aCompletionPageWithoutAnyReadableAmountIsReportedAsSuchNotAsAnOrdinaryPage() {
+        // 完成页读不出金额：补记录不了，但**它不是普通页面**——原因码要能区分，
+        // 否则真机上又一次分不清「该补提取器」还是「该补流程」。
+        val result = extractor.extract(page("付款成功", "商户：测试餐饮商户"))
+
+        assertEquals(
+            AlipayPaymentPageExtractor.Reason.PRE_PAYMENT_OR_AMOUNT_MISSING,
+            (result as AlipayPaymentPageExtractor.Result.Unrecognized).reason,
+        )
+    }
+
+    @Test
+    fun anOrdinaryPageThatHappensToSayGoToPayIsNotAPrePaymentPage() {
+        // 「去支付」是按钮文案，浏览页上到处都是。没有金额佐证就只是一页普通内容。
+        assertEquals(
+            AlipayPaymentPageExtractor.Reason.NOT_A_PAYMENT_PAGE,
+            reasonOf("活动会场", "下单立减，去支付更划算"),
+        )
+        assertEquals(
+            AlipayPaymentPageExtractor.PageKind.OTHER,
+            extractor.pageKindOf(page("活动会场", "下单立减，去支付更划算")),
+        )
     }
 }

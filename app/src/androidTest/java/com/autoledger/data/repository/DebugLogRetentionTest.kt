@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.autoledger.data.local.AppDatabase
 import com.autoledger.data.local.DebugNotificationEntity
 import com.autoledger.data.model.NotificationData
+import com.autoledger.diagnostics.DiagnosticEvent
 import com.autoledger.notification.NotificationNormalizer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -188,9 +189,12 @@ class DebugLogRetentionTest {
 
     @Test
     fun pageDiagnosticsHaveTheirOwnSmallerCapSoPaymentEvidenceSurvives() = runBlocking {
+        // 用**生产常量**而不是字面量：这一条测的是「页面转储有单独上限」，
+        // 而不是「标题恰好长这样」。写死标题会在改文案时静默失效——
+        // 转储被当成普通系统事件、不再受页面上限约束，而测试仍然「通过」到最后一刻。
         repeat(8) {
             clock += 1
-            repo.recordSystemEvent("增强识别未命中：已转储微信页面节点", "节点树 $it")
+            repo.recordSystemEvent(DiagnosticEvent.ACCESSIBILITY_DUMP.title, "节点树 $it")
         }
         clock += 1
         repo.record(notification("一笔真实支付", key = "pay", postTime = clock), listOf("支付"))

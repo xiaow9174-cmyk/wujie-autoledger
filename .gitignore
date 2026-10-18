@@ -36,5 +36,8 @@ service-account*.json
 # 交付产物（唯一命名的 APK 与交付说明，不进版本库）
 /dist/
 
+# 用户提供的第三方安装包仅供本机研究
+/qianji_453b7_1229_beta.apk
+
 # 由公开发布脚本生成的独立 Git 仓库，不嵌套提交回开发仓库
 /github-release/

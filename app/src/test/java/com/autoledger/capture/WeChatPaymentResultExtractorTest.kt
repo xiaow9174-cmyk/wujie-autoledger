@@ -183,11 +183,11 @@ class WeChatPaymentResultExtractorTest {
 
 
     @Test
-    fun aLabelWithoutASeparatorIsNotTakenVerbatimAsTheName() {
-        // `商户 遇见小面` 这种写法没有冒号，值取不出来，但那也不该把整行（含标签）当商户名。
+    fun whitespaceSeparatedLabelExtractsValueWithoutKeepingLabel() {
+        // 明确标签与空白分隔时只取值，不能把标签一起写入商户。
         val result = extractor.extract(page("支付成功", "¥27.50", "商户 遇见小面"))
 
-        assertNull(result!!.merchant)
+        assertEquals("遇见小面", result!!.merchant)
     }
 
     @Test

@@ -26,6 +26,11 @@ interface PendingTransactionDao {
     @Query("UPDATE pending_transactions SET amount = :amount, reason = :reason WHERE id = :id")
     suspend fun updateAmount(id: Long, amount: java.math.BigDecimal, reason: String)
 
+    /** 只补空商户，不覆盖已有值；并发确认已删除记录时自然无操作。 */
+    @Query("UPDATE pending_transactions SET merchant = :merchant WHERE id = :id AND (merchant IS NULL OR merchant = '')")
+    suspend fun fillMerchantIfEmpty(id: Long, merchant: String): Int
+
+
     @Query("DELETE FROM pending_transactions")
     suspend fun clearAll()
 

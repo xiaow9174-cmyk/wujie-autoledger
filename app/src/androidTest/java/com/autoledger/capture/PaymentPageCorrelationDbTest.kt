@@ -7,6 +7,7 @@ import com.autoledger.data.local.AppDatabase
 import com.autoledger.data.local.TransactionEntity
 import com.autoledger.data.model.NotificationData
 import com.autoledger.data.model.TransactionType
+import com.autoledger.data.repository.PageIdentity
 import com.autoledger.data.repository.TransactionRepository
 import com.autoledger.notification.NotificationNormalizer
 import com.autoledger.notification.ParseConfidence
@@ -50,6 +51,43 @@ class PaymentPageCorrelationDbTest {
     private fun repo(db: AppDatabase) = TransactionRepository(
         db.transactionDao(), db.categoryRuleDao(), db.pendingTransactionDao(),
     )
+
+    @Test
+    fun orderMetadataOnlyFillsUniqueExistingExpenseAndKeepsUserValue() = withDb { db ->
+        val id = seedBill(db, "order-fill", "18.00", 1_005_000L)
+        val repository = repo(db)
+        val order = OrderMerchantEvidence("测试面馆", BigDecimal("18"), 1_000_000L, null)
+        assertTrue(repository.enrichMerchantFromOrder(WECHAT, order))
+        assertEquals("测试面馆", db.transactionDao().findById(id)!!.merchant)
+        assertFalse(repository.enrichMerchantFromOrder(WECHAT, order.copy(merchant = "其他商户")))
+        assertEquals(1, db.transactionDao().observeAll().first().size)
+        assertEquals(0, db.pendingTransactionDao().observeAll().first().size)
+    }
+
+    @Test
+    fun orderMetadataCannotCreatePaymentOrCrossSources() = withDb { db ->
+        val repository = repo(db)
+        val order = OrderMerchantEvidence("测试面馆", BigDecimal("18"), 1_000_000L, null)
+        assertFalse(repository.enrichMerchantFromOrder(WECHAT, order))
+        val id = seedBill(db, "order-other-source", "18.00", 1_005_000L)
+        assertFalse(repository.enrichMerchantFromOrder("com.eg.android.AlipayGphone", order))
+        assertNull(db.transactionDao().findById(id)!!.merchant)
+        assertEquals(0, db.pendingTransactionDao().observeAll().first().size)
+    }
+
+    @Test
+    fun orderMetadataRejectsAmbiguityWrongDirectionAndOutOfWindow() = withDb { db ->
+        val repository = repo(db)
+        val order = OrderMerchantEvidence("测试面馆", BigDecimal("18"), 1_000_000L, null)
+        seedBill(db, "income", "18", 1_005_000L, TransactionType.INCOME)
+        seedBill(db, "too-old", "18", 999_000L)
+        seedBill(db, "too-late", "18", 1_061_000L)
+        assertFalse(repository.enrichMerchantFromOrder(WECHAT, order))
+        seedBill(db, "expense-a", "18", 1_006_000L)
+        seedBill(db, "expense-b", "18", 1_007_000L)
+        assertFalse(repository.enrichMerchantFromOrder(WECHAT, order))
+        assertTrue(db.transactionDao().observeAll().first().all { it.merchant == null })
+    }
 
     private suspend fun seedBill(
         db: AppDatabase,
@@ -159,7 +197,7 @@ class PaymentPageCorrelationDbTest {
         val at = pageTime(2026, 10, 2, 21, 0, 43)
         val page = extract(qrPage())
 
-        assertTrue(repository.savePendingFromPage(page, WECHAT))
+        assertTrue(repository.savePendingFromPage(page, WECHAT, page.paymentTimeHint))
 
         val pending = db.pendingTransactionDao().observeAll().first().single()
         assertEquals(BigDecimal("12.00"), pending.amount)
@@ -176,9 +214,9 @@ class PaymentPageCorrelationDbTest {
         val at = pageTime(2026, 10, 2, 21, 0, 43)
         val page = extract(qrPage())
 
-        assertTrue(repository.savePendingFromPage(page, WECHAT))
-        assertTrue("有交易单号时页身份就是它", repository.hasPageBackedPending(page, page.paymentTimeHint!!))
-        assertFalse("再打开一次不该再生成一条", repository.savePendingFromPage(page, WECHAT))
+        assertTrue(repository.savePendingFromPage(page, WECHAT, page.paymentTimeHint))
+        assertTrue("有交易单号时页身份就是它", repository.hasPageBackedPending(WECHAT, page.amount, page.paymentTimeHint!!, PageIdentity.of(page, page.paymentTimeHint!!)))
+        assertFalse("再打开一次不该再生成一条", repository.savePendingFromPage(page, WECHAT, page.paymentTimeHint))
 
         assertEquals(1, db.pendingTransactionDao().observeAll().first().size)
     }
@@ -189,8 +227,8 @@ class PaymentPageCorrelationDbTest {
         val first = extract(qrPage())
         val second = extract(qrPage(time = "2026年10月02日 22:30:00"))
 
-        assertTrue(repository.savePendingFromPage(first, WECHAT))
-        assertTrue(repository.savePendingFromPage(second, WECHAT))
+        assertTrue(repository.savePendingFromPage(first, WECHAT, first.paymentTimeHint))
+        assertTrue(repository.savePendingFromPage(second, WECHAT, second.paymentTimeHint))
 
         assertEquals("同额不是同一笔：时间不同就是两笔", 2, db.pendingTransactionDao().observeAll().first().size)
     }
@@ -201,7 +239,7 @@ class PaymentPageCorrelationDbTest {
     fun aPendingBackfillIsNotSupersededByAnOppositeDirectionBill() = withDb { db ->
         val repository = repo(db)
         val at = pageTime(2026, 10, 2, 21, 0, 43)
-        assertTrue(repository.savePendingFromPage(extract(qrPage()), WECHAT))
+        assertTrue(repository.savePendingFromPage(extract(qrPage()), WECHAT, pageTime(2026, 10, 2, 21, 0, 43)))
 
         // 同来源同额的一笔**收入**到账：它和这条支出补记不是同一笔。
         repository.save(success("12.00", at, TransactionType.INCOME), notification("已收到转账 ¥12.00"))
@@ -217,7 +255,7 @@ class PaymentPageCorrelationDbTest {
     fun aPendingBackfillIsSupersededByTheSameDirectionBillThatArrivesLater() = withDb { db ->
         val repository = repo(db)
         val at = pageTime(2026, 10, 2, 21, 0, 43)
-        assertTrue(repository.savePendingFromPage(extract(qrPage()), WECHAT))
+        assertTrue(repository.savePendingFromPage(extract(qrPage()), WECHAT, pageTime(2026, 10, 2, 21, 0, 43)))
 
         repository.save(success("12.00", at + 5_000, TransactionType.EXPENSE), notification("已支付¥12.00"))
 

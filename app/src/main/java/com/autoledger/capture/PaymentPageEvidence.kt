@@ -44,6 +44,8 @@ data class PaymentPageEvidence(
      * 默认支出，因为绝大多数页面读的是付款/消费；支付宝收款这类收入页由提取器显式给出收入。
      */
     val transactionType: TransactionType = TransactionType.EXPENSE,
+    /** 不含具体商户/金额的字段取证摘要，仅供本机诊断。 */
+    val merchantDiagnostic: String? = null,
 )
 
 /** 页面上读到的支付状态。**只有 [PageStatus.COMPLETED] 才允许补字段或生成补记。** */

@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.autoledger.AutoLedgerApp
 import com.autoledger.BuildConfig
+import com.autoledger.capture.AlipayPaymentFlowTracker
 import com.autoledger.capture.AlipayPaymentPageExtractor
 import com.autoledger.capture.CapturedFinancialEvent
 import com.autoledger.capture.CaptureMethod
@@ -27,7 +28,9 @@ import com.autoledger.data.local.TransactionEntity
 import com.autoledger.data.model.TransactionType
 import com.autoledger.diagnostics.DiagnosticEvent
 import com.autoledger.diagnostics.PageReadResult
+import com.autoledger.notification.AlipayTrace
 import com.autoledger.notification.PaymentSignal
+import com.autoledger.notification.SourceName
 import com.autoledger.settings.AppSettings
 import com.autoledger.util.Fingerprint
 import com.autoledger.util.MoneyParser
@@ -195,7 +198,20 @@ class EnhancedCaptureService : AccessibilityService() {
                     else ->
                         diagnose(container, settings, readId, DiagnosticEvent.PAGE_LOADING, "${attempts}页面仍只有加载内容：${settled.evidence}")
                 }
-                settled.lastRoot?.let { dumpNodes(container, settings, readId, it) }
+                settled.lastRoot?.let { root ->
+                    // 加载态的转储也带摘要：它同样会出现在导出里，来源与阶段必须写清楚。
+                    dumpNodes(
+                        container = container,
+                        settings = settings,
+                        readId = readId,
+                        source = source,
+                        root = root,
+                        summary = PageEvidenceSummary.unrecognised(
+                            pageKind = AlipayPaymentPageExtractor.PageKind.OTHER,
+                            outcome = "仍在加载，未做任何记账判断",
+                        ),
+                    )
+                }
             }
 
             is Settled.Ready -> {
@@ -228,10 +244,10 @@ class EnhancedCaptureService : AccessibilityService() {
 
     /** 一次读取最后停在哪一步。 */
     private sealed interface Settled {
-        data class Ready(val root: AccessibilityNodeInfo, val state: PageReadState) : Settled
+        data class Ready(val root: com.autoledger.capture.PageSnapshot, val state: PageReadState) : Settled
         data class Unsettled(
             val state: PageReadState,
-            val lastRoot: AccessibilityNodeInfo?,
+            val lastRoot: com.autoledger.capture.PageSnapshot?,
             /** 加载态的现场证据（例如「只有微信支付」），写进诊断便于下次一眼看懂。 */
             val evidence: String,
         ) : Settled
@@ -272,7 +288,7 @@ class EnhancedCaptureService : AccessibilityService() {
      */
     private suspend fun settle(source: CaptureSource): Settled {
         var state = PageReadState.ROOT_MISSING
-        var lastRoot: AccessibilityNodeInfo? = null
+        var lastRoot: com.autoledger.capture.PageSnapshot? = null
         var evidence = ""
         repeat(SETTLE_ATTEMPTS) { attempt ->
             when (val scan = activeRoot(source.packageName)) {
@@ -280,11 +296,11 @@ class EnhancedCaptureService : AccessibilityService() {
                 RootScan.Failed -> return Settled.Failed
                 RootScan.Missing -> Unit
                 is RootScan.Found -> {
-                    lastRoot = scan.node
-                    val tree = AccessibilityNodeAdapter(scan.node)
+                    val tree = com.autoledger.capture.PageSnapshot.capture(AccessibilityNodeAdapter(scan.node))
+                    lastRoot = tree
                     state = PageReadClassifier.classify(tree)
                     if (state == PageReadState.TRANSACTION || state == PageReadState.NON_TRANSACTION) {
-                        return Settled.Ready(scan.node, state)
+                        return Settled.Ready(tree, state)
                     }
                     evidence = PageTextLinesBrief.describe(tree)
                 }
@@ -303,7 +319,34 @@ class EnhancedCaptureService : AccessibilityService() {
         settled: Settled.Ready,
         readId: String,
     ) {
-        val tree = AccessibilityNodeAdapter(settled.root)
+        val tree = settled.root
+        if (tree.truncated) {
+            diagnose(container, settings, readId, DiagnosticEvent.PAGE_EVIDENCE_INCOMPLETE, "页面快照已截断，未根据不完整内容补商户或记账")
+            return
+        }
+
+        // 订单元数据独立于资金完成状态：只能补同来源已有的唯一支出。
+        com.autoledger.capture.OrderMerchantExtractor.extract(tree)?.let { order ->
+            val paymentSource = order.paymentPackage ?: source.packageName
+            val filled = container.transactionRepository.enrichMerchantFromOrder(paymentSource, order)
+            diagnose(container, settings, readId,
+                if (filled) DiagnosticEvent.MERCHANT_FILLED else DiagnosticEvent.MERCHANT_UNMATCHED,
+                "模板=order_detail_metadata；已有账单补全=" + filled + "；未创建账单或待确认")
+            return
+        }
+
+        // 0) 支付宝**付款前**页面（订单页 / 付款确认页）：只建立一条短时流程，**绝不记账**。
+        //
+        // 真机 2026-10-09 12:13 那笔点餐付款走的是
+        // 「订单页（有去支付）→ 确认页（实付 15.87、有极速付款）→ 完成页」，
+        // 而完成页**没有显示交易时间**。这条流程就是几秒后完成页能证明
+        // 「这是刚刚这一笔」的唯一依据。
+        if (source == CaptureSource.ALIPAY &&
+            alipayExtractor.pageKindOf(tree) == AlipayPaymentPageExtractor.PageKind.PRE_PAYMENT
+        ) {
+            noteAlipayPrePayment(container, settings, source, tree, readId)
+            return
+        }
 
         // 1) 支付结果页 / 交易详情页：两个来源共用一条补全路径，只是提取器不同。
         val evidence = when (source) {
@@ -315,6 +358,14 @@ class EnhancedCaptureService : AccessibilityService() {
             }.page
         }
         if (evidence != null) {
+            if (evidence.merchant == null) {
+                dumpNodes(container, settings, readId, source, tree,
+                    PageEvidenceSummary(
+                        stage = "已识别交易页面", completed = evidence.status == PageStatus.COMPLETED,
+                        amountRead = true, merchantRead = false, pageTimePresent = evidence.paymentTimeHint != null,
+                        outcome = "金额已识别；${evidence.merchantDiagnostic ?: "商户缺失或冲突"}；待补商户",
+                    ))
+            }
             handlePaymentPage(container, settings, source, evidence, readId)
             return
         }
@@ -425,7 +476,27 @@ class EnhancedCaptureService : AccessibilityService() {
                 weChatDiagnosis(tree),
             )
         }
-        dumpNodes(container, settings, readId, settled.root)
+        if (settled.state != PageReadState.TRANSACTION) return
+        val pageKind = if (source == CaptureSource.ALIPAY) {
+            alipayExtractor.pageKindOf(tree)
+        } else {
+            if (settled.state == PageReadState.TRANSACTION) {
+                AlipayPaymentPageExtractor.PageKind.COMPLETED
+            } else {
+                AlipayPaymentPageExtractor.PageKind.OTHER
+            }
+        }
+        dumpNodes(
+            container = container,
+            settings = settings,
+            readId = readId,
+            source = source,
+            root = settled.root,
+            summary = PageEvidenceSummary.unrecognised(
+                pageKind = pageKind,
+                outcome = "提取器未识别这一页；未记账、未生成待确认",
+            ),
+        )
     }
 
     /**
@@ -469,9 +540,75 @@ class EnhancedCaptureService : AccessibilityService() {
             AlipayPaymentPageExtractor.Reason.AMOUNT_NOT_FOUND ->
                 diagnose(container, settings, readId, DiagnosticEvent.PAGE_UNSUPPORTED, "支付宝支付页一个金额都没读到")
 
+            // 完成页有完成态、却读不出唯一金额：这是**完成页金额缺失**，不是「与支付无关」。
+            // 单独一条原因码，真机上才分得清该补提取器还是该补流程。
+            AlipayPaymentPageExtractor.Reason.PRE_PAYMENT_OR_AMOUNT_MISSING ->
+                diagnose(
+                    container,
+                    settings,
+                    readId,
+                    DiagnosticEvent.PAGE_EVIDENCE_INCOMPLETE,
+                    "支付宝付款完成页：有完成态、但没有唯一可信金额，未生成补记；" +
+                        "原因码=${AlipayTrace.ALIPAY_LIVE_COMPLETION_AMOUNT_MISSING}",
+                )
+
+            // 付款前页面在 handleRoot 里就被接走了（那里会读金额并建立实时流程）。
+            // 走到这里说明它连金额都读不出来——记一条，但不记账、不生成待确认。
+            AlipayPaymentPageExtractor.Reason.PRE_PAYMENT_PAGE ->
+                diagnose(
+                    container,
+                    settings,
+                    readId,
+                    DiagnosticEvent.PAGE_EVIDENCE_INCOMPLETE,
+                    "支付宝付款前页面：读不出唯一金额，未建立实时流程；不记账",
+                )
+
             AlipayPaymentPageExtractor.Reason.NOT_A_PAYMENT_PAGE,
             AlipayPaymentPageExtractor.Reason.MARKETING_NOISE -> Unit
         }
+    }
+
+    /**
+     * **付款前**页面：只记一条短时流程，不生成账单，也不生成待确认。
+     *
+     * 为什么必须读金额：完成页与流程是靠**金额一致 + 两分钟内 + 唯一**对上的
+     * （见 [com.autoledger.capture.AlipayPaymentFlowTracker.observeCompletion]）。
+     * 读不出金额就什么都不记——一条只有商户的流程会让之后所有同商户的付款都来抢它。
+     *
+     * 商户能读到就一起记（付款确认页上常常没有商户标签，没有标签就是 null，不猜）。
+     */
+    private suspend fun noteAlipayPrePayment(
+        container: AutoLedgerApp,
+        settings: AppSettings,
+        source: CaptureSource,
+        tree: TextNode,
+        readId: String,
+    ) {
+        val amount = alipayExtractor.payableAmountOf(tree)
+        if (amount == null) {
+            diagnose(
+                container,
+                settings,
+                readId,
+                DiagnosticEvent.PAGE_EVIDENCE_INCOMPLETE,
+                "支付宝付款前页面：读不出唯一金额，未建立实时流程；不记账",
+            )
+            return
+        }
+        container.alipayPaymentFlow.observePrePayment(
+            sourcePackage = source.packageName,
+            amount = amount,
+            merchant = alipayExtractor.merchantOf(tree),
+            transactionType = TransactionType.EXPENSE,
+        )
+        diagnose(
+            container,
+            settings,
+            readId,
+            DiagnosticEvent.ALIPAY_PRE_PAYMENT_OBSERVED,
+            "来源=${source.packageName}；页面阶段=付款前；结果=只记录实时流程，未记账、未生成待确认；" +
+                "候选流程数=${container.alipayPaymentFlow.pendingCount()}",
+        )
     }
 
     /**
@@ -479,30 +616,39 @@ class EnhancedCaptureService : AccessibilityService() {
      *
      * 关键的三件事：
      *
-     * 1. **时间锚点是页面上标注的交易时间**，没有标注才用读取时刻。
-     *    拿「现在」冒充一笔旧交易的时间，会让昨天打开的详情页去认领刚发生的同额账单。
+     * 1. **时间锚点优先用页面上标注的交易时间**。付款完成页常常**不显示**交易时间——
+     *    那种情况下只有在「它是刚刚这次付款流程的完成页」时才允许拿观察时间当临时交易时间
+     *    （见 [livePageIdentity]）。历史页面永远拿不到这个依据，所以不会被记成今天。
      * 2. **有对应账单就只补字段**——只补空、不覆盖用户改过的商户、不动已确认分类。
      *    「有对应账单」必须**方向也一致**：同额反向是两笔不同的账，
      *    只看金额会把一笔退款页当成一笔支出账的补全来源。
-     * 3. **没有对应账单且证据完整**（有标注交易时间 + 完成状态）才生成待确认补记；
+     * 3. **没有对应账单且证据完整**才生成待确认补记；
      *    同时把商户证据存下来，等通知到账时认领。三种到达顺序都不会重复记账。
      */
     private suspend fun handlePaymentPage(
         container: AutoLedgerApp,
         settings: AppSettings,
         source: CaptureSource,
-        payment: PaymentPageEvidence,
+        pagePayment: PaymentPageEvidence,
         readId: String,
     ) {
         val now = System.currentTimeMillis()
         val window = PaymentEventCorrelator.DEFAULT_WINDOW_MILLIS
 
-        if (payment.status != PageStatus.COMPLETED) {
-            diagnose(container, settings, readId, DiagnosticEvent.PAGE_NOT_COMPLETED, "状态=${payment.status}")
+        if (pagePayment.status != PageStatus.COMPLETED) {
+            diagnose(container, settings, readId, DiagnosticEvent.PAGE_NOT_COMPLETED, "状态=${pagePayment.status}")
             return
         }
 
-        val anchor = payment.paymentTimeHint ?: now
+        // 页面没标注交易时间时，先向实时付款流程要一个**有依据**的临时时间。
+        // 要不到（流程过期 / 是历史页面 / 多条都能匹配）就当作没有，绝不用「现在」凑数。
+        val observation = livePageIdentity(container, settings, source, pagePayment, readId, now)
+        val payment = com.autoledger.capture.PaymentEvidenceResolver.withFlowMerchant(pagePayment, observation?.merchant)
+        val anchor = payment.paymentTimeHint ?: observation?.occurredAt ?: now
+        val identity = if (payment.paymentTimeHint != null) {
+            com.autoledger.data.repository.PageIdentity.of(payment, anchor)
+        } else observation?.identity ?: com.autoledger.data.repository.PageIdentity.of(payment, anchor)
+
         val repository = container.transactionRepository
         val candidates = repository.candidatesInWindow(
             source = source.packageName,
@@ -520,7 +666,16 @@ class EnhancedCaptureService : AccessibilityService() {
         )
 
         if (likelyBill != null) {
-            fillFieldsOfExistingBill(container, settings, source, payment, candidates, listOf(likelyBill), readId)
+            // 页面上标注了时间 → 那条路不需要流程，顺手把它标记成已消费，
+            // 免得它被另一笔同额付款认领。
+            if (payment.paymentTimeHint != null) {
+                container.alipayPaymentFlow.markConsumed(
+                    sourcePackage = source.packageName,
+                    amount = payment.amount,
+                    transactionType = payment.transactionType,
+                )
+            }
+            fillFieldsOfExistingBill(container, settings, source, payment, candidates, listOf(likelyBill), readId, anchor)
             return
         }
         if (sameAmount.isNotEmpty()) {
@@ -544,37 +699,148 @@ class EnhancedCaptureService : AccessibilityService() {
                     occurredAt = anchor,
                     observedAt = now,
                     transactionType = payment.transactionType,
+                    identity = identity.toString(),
                 ),
             )
             diagnose(container, settings, readId, DiagnosticEvent.MERCHANT_EVIDENCE_STORED, "候选账单=0")
         }
 
-        // 2) 补记需要**能确认同一笔的身份**：页面标注的交易时间。
-        //    缺它就不补——否则「打开时间」会被当成交易时间，历史页会造出一条错日期的待确认。
-        if (payment.paymentTimeHint == null) {
+        // 2) 补记需要**能确认同一笔的身份与一个有依据的时间**。
+        if (payment.paymentTimeHint == null && identity !is com.autoledger.data.repository.PageIdentity.LiveFlow) {
             diagnose(
                 container,
                 settings,
                 readId,
-                DiagnosticEvent.PAGE_EVIDENCE_INCOMPLETE,
-                "页面没有标注交易时间：没有它无法确认这是哪一笔，不生成补记",
+                DiagnosticEvent.ALIPAY_HISTORICAL_PAGE_TIME_MISSING,
+                "页面没有标注交易时间，也没有可对应的近期付款流程；" +
+                    "不使用当前时间补记（那会把历史页面记成今天的支出）",
             )
             return
         }
-        if (repository.hasPageBackedPending(payment, payment.paymentTimeHint)) {
-            diagnose(container, settings, readId, DiagnosticEvent.BILL_ALREADY_EXISTS, "已有同身份的待确认补记，未重复生成")
-            return
-        }
-        if (repository.savePendingFromPage(payment, source.packageName)) {
+        if (repository.hasPageBackedPending(source.packageName, payment.amount, anchor, identity)) {
+            payment.merchant?.let {
+                if (repository.fillPagePendingMerchant(source.packageName, identity, it)) {
+                    diagnose(container, settings, readId, DiagnosticEvent.MERCHANT_FILLED, "同页身份的待确认账单已补空商户")
+                }
+            }
             diagnose(
                 container,
                 settings,
                 readId,
-                DiagnosticEvent.PENDING_FROM_PAGE,
-                "页身份=${if (payment.orderId != null) "交易单号" else "金额+交易时间"}；" +
-                    "方向=${payment.transactionType}；等待用户确认",
+                DiagnosticEvent.BILL_ALREADY_EXISTS,
+                "已有同身份的待确认补记，未重复生成；原因码=${AlipayTrace.DEDUP_MATCH}",
+            )
+            return
+        }
+        if (repository.savePendingFromPage(payment, source.packageName, anchor, identity)) {
+            diagnose(
+                container,
+                settings,
+                readId,
+                if (identity is com.autoledger.data.repository.PageIdentity.LiveFlow) {
+                    DiagnosticEvent.ALIPAY_LIVE_COMPLETION_PENDING_SAVED
+                } else {
+                    DiagnosticEvent.PENDING_FROM_PAGE
+                },
+                pagePendingDetail(payment, identity),
             )
         }
+    }
+
+    /**
+     * 缺交易时间的完成页：向**实时付款流程**要一个有依据的身份与时间。
+     *
+     * 三种结果都要说出来（下一份真机日志要靠它判断「为什么采用 / 为什么不采用」）：
+     * 唯一对应 → 采用这次流程的观察时间；没有流程 → 历史页面，不补记；
+     * 多条都能匹配 → 不猜。
+     *
+     * 只有支付宝走这条路：微信侧的补记一直要求页面标注交易时间，
+     * 本轮不改它的行为（见 `WeChatTransferExtractor` 与 `PaymentPageCorrelationDbTest`）。
+     */
+    private suspend fun livePageIdentity(
+        container: AutoLedgerApp,
+        settings: AppSettings,
+        source: CaptureSource,
+        payment: PaymentPageEvidence,
+        readId: String,
+        now: Long,
+    ): LiveObservation? {
+        if (source != CaptureSource.ALIPAY) return null
+        return when (
+            val resolution = container.alipayPaymentFlow.observeCompletion(
+                sourcePackage = source.packageName,
+                amount = payment.amount,
+                merchant = payment.merchant,
+                transactionType = payment.transactionType,
+                pageTimeHint = payment.paymentTimeHint,
+            )
+        ) {
+            is AlipayPaymentFlowTracker.Resolution.Matched -> {
+                val flow = resolution.flow
+                diagnose(
+                    container,
+                    settings,
+                    readId,
+                    DiagnosticEvent.ALIPAY_LIVE_FLOW_MATCHED,
+                    "来源=${source.packageName}；页面阶段=付款完成；" +
+                        "唯一金额=有；商户=${if (payment.merchant != null) "有" else "无"}；" +
+                        "交易时间=${if (payment.paymentTimeHint != null) "页面标注" else "无"}；" +
+                        "采用=这次付款流程的观察时间；原因码=${AlipayTrace.ALIPAY_LIVE_FLOW_MATCHED}",
+                )
+                LiveObservation(
+                    identity = com.autoledger.data.repository.PageIdentity.LiveFlow(
+                        stableFlowId = flow.stableFlowId,
+                        amountText = "${payment.transactionType}|${payment.amount.toPlainString()}",
+                    ),
+                    occurredAt = flow.provisionalOccurredAt ?: now,
+                    merchant = flow.merchant,
+                )
+            }
+
+            AlipayPaymentFlowTracker.Resolution.Ambiguous -> {
+                diagnose(
+                    container,
+                    settings,
+                    readId,
+                    DiagnosticEvent.ALIPAY_LIVE_FLOW_AMBIGUOUS,
+                    "来源=${source.packageName}；有多条近期付款流程都能匹配这一页；" +
+                        "结果=不猜、不生成补记；原因码=${AlipayTrace.ALIPAY_LIVE_FLOW_AMBIGUOUS}",
+                )
+                null
+            }
+
+            AlipayPaymentFlowTracker.Resolution.None -> {
+                diagnose(
+                    container,
+                    settings,
+                    readId,
+                    DiagnosticEvent.ALIPAY_LIVE_FLOW_EXPIRED,
+                    "来源=${source.packageName}；没有任何还活着的近期付款流程能对应这一页" +
+                        "（流程过期或这是历史页面）；原因码=${AlipayTrace.ALIPAY_LIVE_FLOW_EXPIRED}",
+                )
+                null
+            }
+        }
+    }
+
+    /** 一次实时流程给出来的临时身份与时间。 */
+    private data class LiveObservation(
+        val identity: com.autoledger.data.repository.PageIdentity.LiveFlow,
+        val occurredAt: Long,
+        val merchant: String?,
+    )
+
+    /** 补记说明：把「时间是怎么来的」与身份口径写进去，用户与排查者都要看得懂。 */
+    private fun pagePendingDetail(
+        payment: PaymentPageEvidence,
+        identity: com.autoledger.data.repository.PageIdentity,
+    ): String = when (identity) {
+        is com.autoledger.data.repository.PageIdentity.LiveFlow ->
+            "页身份=实时付款流程；方向=${payment.transactionType}；" +
+                "时间=这次流程的观察时刻（页面没有标注交易时间）；等待用户确认"
+        is com.autoledger.data.repository.PageIdentity.Page ->
+            "页身份=${if (payment.orderId != null) "交易单号" else "金额+交易时间"}；" +
+                "方向=${payment.transactionType}；等待用户确认"
     }
 
     /**
@@ -593,6 +859,7 @@ class EnhancedCaptureService : AccessibilityService() {
         candidates: List<TransactionEntity>,
         sameAmount: List<TransactionEntity>,
         readId: String,
+        occurredAt: Long,
     ) {
         if (payment.merchant == null) {
             diagnose(
@@ -600,7 +867,7 @@ class EnhancedCaptureService : AccessibilityService() {
                 settings,
                 readId,
                 DiagnosticEvent.MERCHANT_NOT_EXTRACTED,
-                "窗口内有 ${sameAmount.size} 笔同额同向账单；页面没有唯一商户候选，未补任何字段",
+                "窗口内有 ${sameAmount.size} 笔同额同向账单；${payment.merchantDiagnostic ?: "页面没有唯一商户候选"}；未补字段",
             )
             return
         }
@@ -634,7 +901,7 @@ class EnhancedCaptureService : AccessibilityService() {
             eventType = "PAYMENT",
             amount = payment.amount,
             counterparty = payment.merchant,
-            occurredAt = payment.paymentTimeHint ?: System.currentTimeMillis(),
+            occurredAt = occurredAt,
             rawText = payment.rawText.take(300),
             transactionType = payment.transactionType,
         )
@@ -723,19 +990,75 @@ class EnhancedCaptureService : AccessibilityService() {
      *
      * **只在 [BuildConfig.DEBUG] 下可达**，Release 构建里整段代码不会执行，
      * 交易页内容不会落到任何持久化存储。
+     *
+     * 详情块是**先结构化摘要、再跟节点转储**：摘要是来源中立的（微信 / 支付宝都走这里），
+     * 并逐项回答「哪个来源、哪一页、什么阶段、有没有完成态、有没有唯一金额、有没有商户、
+     * 有没有交易时间、有没有用实时流程时间、最终结果」。少了它，收件人只能从节点转储里
+     * 自己拼结论——2026-10-09 那份日志正是因为标题写死「微信」而把排查方向带偏了。
      */
     private fun dumpNodes(
         container: AutoLedgerApp,
         settings: AppSettings,
         readId: String,
-        root: AccessibilityNodeInfo,
+        source: CaptureSource,
+        root: TextNode,
+        summary: PageEvidenceSummary,
     ) {
         if (!(BuildConfig.DEBUG && settings.debugModeEnabled)) return
-        val lines = transferExtractor.snapshot(AccessibilityNodeAdapter(root)).joinToString("\n") { it.render() }
+        val lines = transferExtractor.snapshot(root, 800).joinToString("\n") { it.render() }
+        val detail = buildString {
+            appendLine(SUMMARY_HEAD)
+            appendLine("来源=${SourceName.of(source.packageName)}；sourcePackage=${source.packageName}")
+            appendLine("页面阶段=${summary.stage}")
+            appendLine("是否完成=${if (summary.completed) "是" else "否"}")
+            appendLine(
+                "是否有唯一金额=${if (summary.amountRead) "是" else "否"}；" +
+                    "是否有商户=${if (summary.merchantRead) "是" else "否"}；" +
+                    "是否有交易时间=${if (summary.pageTimePresent) "是" else "否"}",
+            )
+            appendLine("最终结果=${summary.outcome}")
+            appendLine(
+                "是否使用实时流程时间：由本组的 ALIPAY_LIVE_FLOW_MATCHED / " +
+                    "ALIPAY_LIVE_FLOW_EXPIRED 事件回答（本条转储只描述这一页读到了什么）",
+            )
+            appendLine(SUMMARY_TAIL)
+            append(lines)
+        }
         scope.launch {
             runCatching {
-                container.diagnosticSink.record(DiagnosticEvent.ACCESSIBILITY_DUMP.title, lines, readId)
+                container.diagnosticSink.record(DiagnosticEvent.ACCESSIBILITY_DUMP.title, detail, readId)
             }
+        }
+    }
+
+    /**
+     * 一次读取的**结构化摘要**：节点转储前面的那几行。
+     *
+     * 只放判断结果与存在性，**不放金额、商户名与页面原文**——那些在 Debug 转储里本来就有，
+     * 而这一块要能在不看节点树的情况下回答「哪一层把这次识别吃掉了」。
+     */
+    private data class PageEvidenceSummary(
+        val stage: String,
+        val completed: Boolean,
+        val amountRead: Boolean,
+        val merchantRead: Boolean,
+        val pageTimePresent: Boolean,
+        val outcome: String,
+    ) {
+        companion object {
+            fun unrecognised(pageKind: AlipayPaymentPageExtractor.PageKind, outcome: String) =
+                PageEvidenceSummary(
+                    stage = when (pageKind) {
+                        AlipayPaymentPageExtractor.PageKind.PRE_PAYMENT -> "付款前"
+                        AlipayPaymentPageExtractor.PageKind.COMPLETED -> "付款完成"
+                        AlipayPaymentPageExtractor.PageKind.OTHER -> "其他"
+                    },
+                    completed = false,
+                    amountRead = false,
+                    merchantRead = false,
+                    pageTimePresent = false,
+                    outcome = outcome,
+                )
         }
     }
 
@@ -785,13 +1108,17 @@ class EnhancedCaptureService : AccessibilityService() {
         /** 单行截断：一个节点的文本不该把整条日志撑爆。 */
         private const val MAX_FIELD = 60
 
+        /** 结构化摘要块的首尾标记：收件人据此把「判断结果」与「节点转储」分开读。 */
+        private const val SUMMARY_HEAD = "--- 页面判断（不含金额 / 商户 / 原文）---"
+        private const val SUMMARY_TAIL = "--- 节点转储 ---"
+
         /** 一次读取的关联标识：这条读取的诊断与节点转储共用它，导出时归到同一组。 */
         private fun readIdOf(source: CaptureSource, at: Long): String =
             Fingerprint.of("read", source.packageName, at.toString())
 
         private fun NodeSnapshot.render(): String {
             fun String?.clip(): String = this?.take(MAX_FIELD)?.replace('\n', ' ') ?: "∅"
-            return "text=${text.clip()} | desc=${contentDescription.clip()} | " +
+            return "node=$nodeId | parent=$parentId | text=${text.clip()} | desc=${contentDescription.clip()} | " +
                 "cls=${className.clip()} | id=${viewIdResourceName.clip()} | bounds=${boundsInScreen.clip()}"
         }
     }
