@@ -1,113 +1,90 @@
-# 误解记账
+> **English** | [简体中文](README_zh-CN.md)
 
-**一款本地运行的 Android 自动记账应用。**
+# AutoLedger (误解记账)
 
-误解记账（AutoLedger）通过用户授权的微信、支付宝支付通知识别交易，并结合只读页面信息补充金额、商户或交易对象。支持账单管理、分类建议、收支统计、预算，以及本地数据导入与备份。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Android CI](https://github.com/xiaow9174-cmyk/wujie-autoledger/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaow9174-cmyk/wujie-autoledger/actions/workflows/ci.yml)
+[![Secret Scan](https://github.com/xiaow9174-cmyk/wujie-autoledger/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/xiaow9174-cmyk/wujie-autoledger/actions/workflows/secret-scan.yml)
+[![Latest Release](https://img.shields.io/github/v/release/xiaow9174-cmyk/wujie-autoledger)](https://github.com/xiaow9174-cmyk/wujie-autoledger/releases/latest)
 
-**当前版本：v0.6.9**
+**A local-first, privacy-focused Android automatic bookkeeping app.**
 
-[下载最新版 APK](https://github.com/xiaow9174-cmyk/wujie-autoledger/releases/latest) · [反馈问题](https://github.com/xiaow9174-cmyk/wujie-autoledger/issues)
+AutoLedger captures WeChat Pay and Alipay transactions using official Android system APIs—`NotificationListenerService` and optional read-only `AccessibilityService`—with **zero network permissions**, **no cloud sync**, and **no hooks or root access**. All financial data stays strictly on your device.
 
-## 系统支持
+[Download Latest APK](https://github.com/xiaow9174-cmyk/wujie-autoledger/releases/latest) · [Report an Issue](https://github.com/xiaow9174-cmyk/wujie-autoledger/issues) · [Changelog](CHANGELOG.md)
 
-- **支持 Android 8.0 及以上系统。**
-- **不支持华为鸿蒙 HarmonyOS 4.0 及以上系统。**
+## System Requirements
 
-## 主要功能
+- **Supported**: Android 8.0 (API 26) and above.
+- **Not supported**: Huawei HarmonyOS 4.0 and above.
 
-| 功能 | 说明 |
+## Features
+
+| Feature | Description |
 |---|---|
-| 自动记账 | 识别微信、支付宝支付通知，记录相关交易 |
-| 交易信息补全 | 从已适配的支付页面和订单详情中提取金额、商户及交易对象 |
-| 待确认记录 | 信息不完整时保留待确认项目，由用户核对处理 |
-| 分类建议 | 根据商户、关键词、规则和历史修正提供分类建议 |
-| 手动编辑 | 支持修改金额、商户、备注和分类 |
-| 收支统计 | 按日期、月份和分类查看账单与统计 |
-| 预算管理 | 设置预算，查看使用情况并接收预警 |
-| 账单导入 | 支持微信、支付宝及通用 Excel／CSV 文件 |
-| 数据备份 | 支持本地备份、恢复和导出 |
-| 账单分享 | 支持生成账单分享图片 |
-| 调试诊断 | 支持保存与导出调试日志 |
+| Automatic Capture | Parses user-authorized WeChat Pay and Alipay payment notifications into local transactions |
+| Read-Only Page Enrichment | Optionally reads supported payment and order-detail screens to fill in actual paid amount, merchant, or counterparty |
+| Pending Review Queue | Holds incomplete or ambiguous records for user verification instead of silently writing inaccurate entries |
+| Category Suggestions & Learning | Suggests categories using merchant names, rules, and historical user confirmations—clearly distinguishing inferred vs. confirmed categories |
+| Ledger & Statistics | Daily/monthly transaction views, manual editing, spending summaries, and category breakdowns |
+| Budget Alerts | Monthly budget tracking with configurable warning thresholds |
+| Bill Import | Imports WeChat Pay, Alipay, and generic CSV / Excel statements |
+| Local Backup & Export | Offline backup, restore, export, and shareable bill summary cards |
+| Diagnostics | Exportable local debug logs for troubleshooting parsing edge cases |
 
-## 下载与安装
+## How It Works
 
-请前往 [Releases](https://github.com/xiaow9174-cmyk/wujie-autoledger/releases) 页面，下载 **Assets** 中的 `.apk` 文件。
+AutoLedger combines two official, user-authorized signal paths:
 
-GitHub 自动生成的 `Source code` 压缩包是源代码，不是安装包。
+1. **Payment Notifications (`NotificationListenerService`)**: Extracts transaction amount, direction (expense/income), channel, and timestamp from allowlisted payment notifications.
+2. **Read-Only Page Enrichment (`AccessibilityService`, optional)**: Reads visible text nodes on supported payment confirmation and order-detail screens to enrich merchant names and actual paid amounts, correlating them with recent transactions by amount, channel, and time window.
 
-当前 APK 使用 Debug 证书签名。升级前建议在 **“设置 → 数据与备份”** 中保存备份；如遇签名不一致，不要直接卸载含有账单数据的旧版本。
+Order pages only enrich existing expenses and never create standalone expenses on their own. When a merchant name is unavailable, the field remains empty rather than guessing.
 
-## 开始使用
+## Privacy & Security Guarantees
 
-1. 安装并打开误解记账。
-2. 按首页或设置页提示，授予通知使用权。
-3. 如需从支付页面补全信息，再授予只读无障碍权限。
-4. 完成支付后，在账单页检查记录或待确认项目。
-5. 根据需要修改商户与分类，并确认分类建议。
-6. 如需导入历史账单，进入 **“设置 → 数据与备份 → 导入账单”**，选择文件、预览并确认导入。
+- **100% On-Device**: Notifications, ledger entries, rules, and backups remain on the device.
+- **No Network Permission**: The APK does not request `INTERNET` and never uploads user data.
+- **No Account Required**: Ready to use immediately without sign-up or login.
+- **Read-Only & Non-Invasive**: The optional accessibility service only reads screen text—it never performs clicks, gestures, screenshots, hooking, or private database access.
 
-## 自动记账如何工作
+See [SECURITY.md](SECURITY.md) for the security policy and secret-scanning workflow.
 
-应用通过两条路径获取交易信息：
+## Tech Stack
 
-- **支付通知**：识别通知中提供的金额、收支方向等内容。
-- **只读页面识别**：从已适配的支付页面中提取信息，补充已有账单；满足条件时生成待确认记录。
+- **Language**: Kotlin 2.0 (with `BigDecimal` for all monetary calculations)
+- **UI**: Jetpack Compose + Material 3 + Navigation Compose
+- **Storage**: Room Database (with exported schema & migration tests) + DataStore Preferences
+- **Testing**: JUnit 4 unit tests (JVM) + Room migration & instrumentation tests
 
-商户名称不一定出现在支付通知中。应用会尝试从相关页面补充，未取得可靠信息时保持空白。
+## Installation
 
-订单页提供的商户信息只用于补充已有交易，不单凭订单内容创建支出。自动分类属于建议，可由用户确认或修改。
+1. Download the `.apk` file from **Assets** on the [Releases](https://github.com/xiaow9174-cmyk/wujie-autoledger/releases) page (do not download `Source code` archives for installation).
+2. Install and open AutoLedger, then grant **Notification Access** as prompted.
+3. Optionally grant **Read-Only Accessibility Service** to enable merchant/order enrichment.
+4. Make a payment and review the captured transaction or pending item in the Ledger tab.
 
-## 隐私与权限
+> Note: Current release APKs are signed with a debug certificate. Back up your ledger under **Settings → Data & Backup** before upgrading.
 
-- **本地处理**：通知、账单、分类和学习数据仅保存在本机。
-- **无需账号**：无需注册或登录。
-- **无网络权限**：App 不上传通知内容和账单数据。
-- **主动授权**：通知使用权与无障碍服务均需用户在系统设置中开启。
-- **只读识别**：无障碍服务只读取微信、支付宝的页面文字，不模拟点击、不执行手势、不截屏。
-- **不访问私有数据库**：不读取支付应用私有数据库，不使用 Hook。
+## Building & Testing Locally
 
-详细安全说明见 [SECURITY.md](SECURITY.md)。
+Requires **JDK 17** and **Android SDK** (`compileSdk 34`):
 
-调试日志可能包含交易相关内容，分享前请检查并遮盖个人信息。
+```bash
+# Run JVM unit tests
+./gradlew testDebugUnitTest
 
-## 使用范围与限制
-
-- 识别效果取决于手机系统、通知内容及微信、支付宝的页面结构。
-- 部分支付可能缺少通知，部分页面也可能不提供完整信息，因此无法保证每笔交易都自动记录。
-- 商户名称可能缺失，缺失时留空。
-- 分类由本地规则和已有信息推断，不代表支付平台提供的确定分类。
-- 待确认项目需要用户处理后才成为正式账单。
-
-## 问题反馈
-
-欢迎通过 [GitHub Issues](https://github.com/xiaow9174-cmyk/wujie-autoledger/issues) 反馈问题或提出建议。
-
-反馈识别问题时，请尽量提供：
-
-- 应用版本、手机型号及系统版本。
-- 支付渠道、发生时间和复现步骤。
-- 预期结果与实际结果。
-- 脱敏后的截图或调试日志。
-
-调试日志可在 **“设置 → 调试与诊断 → 查看通知调试日志 → 导出日志”** 中保存。
-
-## 本地构建
-
-需要 **JDK 17** 和 **Android SDK**：
-
-```powershell
-.\gradlew.bat testDebugUnitTest
-.\gradlew.bat assembleDebug
+# Build debug APK (output: app/build/outputs/apk/debug/app-debug.apk)
+./gradlew assembleDebug
 ```
 
-生成的 APK 位于：
-
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-发布源码前可执行隐私扫描：
+Before publishing or opening a PR, run the secret scanner:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/scan-secrets.ps1 -IncludeHistory
 ```
+
+## Contributing & License
+
+- Contributions, parser adaptations, and bug reports are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a PR.
+- Licensed under the [MIT License](LICENSE).

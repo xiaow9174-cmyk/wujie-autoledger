@@ -1,0 +1,51 @@
+name: Bug Report / Parsing Issue
+description: Report a bug or a missed/incorrect WeChat Pay or Alipay transaction parse
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never paste unredacted personal payment notifications, order IDs, phone numbers, real names, or raw debug logs. Mask sensitive details before submitting.
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version
+      placeholder: e.g., v0.6.9
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android Version
+      placeholder: e.g., Pixel 7 / Android 14
+    validations:
+      required: true
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Payment Channel
+      options:
+        - WeChat Pay
+        - Alipay
+        - Bill Import (CSV / Excel)
+        - Other / General App Issue
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and the actual behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Redacted sample
+      description: Provide reproduction steps or a redacted notification/page sample.
